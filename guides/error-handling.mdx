@@ -1,0 +1,118 @@
+---
+title: "Handle errors and retries in the SpeechLab dubbing API"
+description: "Understand the SpeechLab error response shape, HTTP status codes, common 400 validation messages, and retry strategies for resilient integrations."
+---
+
+When a request fails, the SpeechLab API returns a JSON body with a `code`, a human-readable `message`, and — in non-production environments — a `stack` trace for debugging. Your client should always parse this body before deciding whether to retry, fix the request, or escalate.
+
+## Error response shape
+
+```json
+{
+  "code": 400,
+  "message": "\"dubId\" is required",
+  "stack": "(included in development environment only)"
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `code` | number | Mirrors the HTTP status code |
+| `message` | string | Human-readable description of what went wrong |
+| `stack` | string | Stack trace — only present in non-production environments |
+
+## HTTP status codes
+
+| Status | When you see it |
+| --- | --- |
+| `200` | Request succeeded |
+| `201` | Resource created successfully |
+| `400` | Request body failed validation (Joi schema mismatch); `message` names the failing field |
+| `401` | Missing or expired Bearer token |
+| `403` | Token is valid but you don't have permission on this resource |
+| `404` | Resource not found, or you don't have access to it |
+| `409` | Conflict — e.g. duplicate email on registration |
+| `429` | Rate limit exceeded — check the `Retry-After` header |
+| `500` | Server error — share the trace ID with support@speechlab.ai |
+| `502` | Upstream ML service failure — usually transient |
+
+## Common 400 messages
+
+These validation errors are returned when the request body does not match the expected schema. The fix is always to correct the request — do not retry these as-is.
+
+| Message | Cause |
+| --- | --- |
+| `"dubId" is required` | A required field is missing from the request body |
+| `Translation must have status COMPLETE before a dub can be created` | You attempted to create a dub before the translation finished — poll until `status === "COMPLETE"` first |
+| `Project owner does not have enough credits for this export. Available: X, Required: Y` | The account has insufficient credits — top up or switch to invoice billing |
+| `No translation available for this project` | No translation exists yet — call `POST /translations` before creating a dub |
+
+## Retry strategy
+
+Different error classes call for different responses. Applying the wrong strategy (e.g. retrying a 400) wastes time and may make things worse.
+
+| Error class | Strategy |
+| --- | --- |
+| `5xx` (500, 502) | Retry with exponential backoff — wait 1s, 2s, 4s, 8s, 16s. Stop after 5 attempts. If still failing, contact support@speechlab.ai with the trace ID. |
+| `429` | Read the `Retry-After` response header. Wait that many seconds, then retry once. |
+| `400` | Fix the request before retrying — the schema is wrong, not the server. |
+| `401` | Refresh your access token (`POST /auth/refresh-tokens`), then retry the original request. |
+| `403` | You do not own or have access to this resource. Do not retry — check the resource ID and your account. |
+| `404` | Resource does not exist or you lack access. The API does not distinguish between "not found" and "forbidden" to prevent data leakage. |
+| `409` | Conflict — the resource already exists. Do not retry. |
+
+### Exponential backoff example
+
+```bash
+#!/usr/bin/env bash
+MAX_RETRIES=5
+ATTEMPT=0
+WAIT=1
+
+while [ $ATTEMPT -lt $MAX_RETRIES ]; do
+  RESPONSE=$(curl -sf -o /tmp/response.json -w "%{http_code}" \
+    -X POST https://translate-api.speechlab.ai/v1/dubs/merge \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{ "dubId": "63c2a..." }')
+
+  HTTP_CODE=$RESPONSE
+
+  if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+    echo "Success"
+    break
+  elif [ "$HTTP_CODE" -ge 500 ]; then
+    echo "Server error ($HTTP_CODE) — retrying in ${WAIT}s (attempt $((ATTEMPT+1))/$MAX_RETRIES)"
+    sleep $WAIT
+    WAIT=$((WAIT * 2))
+    ATTEMPT=$((ATTEMPT + 1))
+  else
+    echo "Non-retryable error ($HTTP_CODE): $(cat /tmp/response.json | jq -r '.message')"
+    exit 1
+  fi
+done
+```
+
+## Tips for common issues
+
+**`401 Unauthorized`**
+
+Access tokens expire after approximately 1 hour. When you receive a 401, call `POST /auth/refresh-tokens` with your refresh token to get a new access token. Store and reuse the new token for subsequent requests. Refresh tokens are valid for ~30 days and may rotate — always store the latest one.
+
+```bash
+curl -X POST https://translate-api.speechlab.ai/v1/auth/refresh-tokens \
+  -H "Content-Type: application/json" \
+  -d '{ "refreshToken": "eyJjdHk..." }'
+```
+
+**`403 Forbidden`**
+
+Your token is valid but you're trying to access a resource owned by a different user or organization. Double-check the resource ID in your request — you may be referencing a project or dub that belongs to another account.
+
+**`404 Not Found`**
+
+The API returns 404 for both "this resource doesn't exist" and "this resource exists but you don't have access." This is intentional — leaking the existence of a resource you can't access would be a security issue. If you're confident the resource exists, confirm you're authenticated as the correct user.
+
+**`502 Bad Gateway`**
+
+The ML worker returned an unexpected response. This is almost always transient. Wait 30 seconds and retry. If 502s persist for more than a few minutes, check the [SpeechLab status page](https://speechlab.ai) or contact support.

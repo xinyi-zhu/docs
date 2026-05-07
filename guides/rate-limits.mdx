@@ -1,0 +1,84 @@
+---
+title: "Rate limits and billing quotas for SpeechLab dubbing"
+description: "Learn SpeechLab's auth rate limits, how credit billing works per minute of media, how to run preflight billing checks, and when invoice billing applies."
+---
+
+SpeechLab enforces rate limits on authentication endpoints to prevent abuse, and applies credit-based billing limits on dubbing and export operations. Understanding both types of limits — and using the preflight billing endpoints — helps you avoid unexpected failures mid-workflow.
+
+## Rate limits
+
+| Endpoint group | Limit |
+| --- | --- |
+| `POST /auth/*` (login, register, forgot password, reset password) | 20 requests per 15 minutes per IP (production only) |
+| All other endpoints | No enforced limit currently |
+
+Rate limits on auth endpoints apply in production only. The development environment (`https://api-translate-dev.speechlab.ai/v1`) does not enforce them.
+
+When you exceed the auth rate limit, the API returns a `429 Too Many Requests` response with a `Retry-After` header indicating how many seconds to wait before retrying:
+
+```bash
+HTTP/2 429
+Retry-After: 47
+Content-Type: application/json
+
+{
+  "code": 429,
+  "message": "Too many requests, please try again later."
+}
+```
+
+Read the `Retry-After` value before retrying — do not use a fixed backoff for 429 responses on auth endpoints.
+
+## Credit billing
+
+Most accounts are billed per minute of source media processed. Credits are consumed when you dub content, not when you upload it.
+
+Two preflight endpoints let you check whether an account has sufficient credits before starting a potentially long-running or expensive operation:
+
+### `POST /dubs/check-upload-billing`
+
+Check whether the account has enough credits to process one or more content files before you trigger dubbing. Pass the durations of the files you're about to submit.
+
+```bash
+curl -X POST https://translate-api.speechlab.ai/v1/dubs/check-upload-billing \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "durations": [312, 847]
+  }'
+```
+
+A successful response indicates the account has sufficient credits. A `400` response with the message `Project owner does not have enough credits for this export. Available: X, Required: Y` tells you how many credits are available and how many are needed.
+
+### `POST /dubs/check-export-billing`
+
+Check whether the account has enough credits to export a completed dub before triggering the export job.
+
+```bash
+curl -X POST https://translate-api.speechlab.ai/v1/dubs/check-export-billing \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "dubId": "63c2a..."
+  }'
+```
+
+<Tip>
+  Call these preflight checks before starting a dub or export job — not after. This lets you surface a "not enough credits" message to your users early, rather than having the pipeline fail partway through processing.
+</Tip>
+
+## Invoice billing
+
+Organizations on invoice billing (`billingType: "Invoice"`) bypass all per-call credit checks. The `check-upload-billing` and `check-export-billing` endpoints still return successfully for invoice-billed organizations, but the credit balance is not evaluated.
+
+If your organization is on invoice billing and you receive unexpected credit errors, contact support — your account may not be correctly configured.
+
+## Handling 429 responses
+
+For auth endpoints specifically:
+
+1. Read the `Retry-After` header value (in seconds).
+2. Wait exactly that duration before retrying.
+3. Do not retry more than once — if you still receive a 429 after waiting, your IP may be blocked temporarily.
+
+For all other endpoints, there is no enforced rate limit, so a 429 on a non-auth endpoint would indicate an unexpected condition — treat it the same way and contact support if it persists.

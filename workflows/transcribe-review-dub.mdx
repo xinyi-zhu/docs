@@ -1,0 +1,215 @@
+---
+title: "Transcribe, review, then dub: a step-by-step guide"
+description: "Run ASR first, let humans correct the transcript and translation, then trigger synthesis — the same workflow the SpeechLab editor uses internally."
+---
+
+The transcribe-review-dub workflow separates the pipeline into stages so humans can review and correct text before synthesis runs. You transcribe first, optionally edit the transcript segments, trigger machine translation, optionally edit the translated segments, then start dubbing. This avoids paying for synthesis on a transcript or translation that contains errors.
+
+This is the workflow the SpeechLab UI uses by default. Use it when accuracy matters more than speed — for example, marketing videos, legal content, or any media where incorrect wording would require a full re-dub.
+
+<Steps>
+  <Step title="Create the project and transcribe">
+    Call `POST /projects/createProjectAndTranscribe` instead of `createProjectAndDub`. This runs only ASR — no translation or synthesis is triggered yet.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndTranscribe \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Earnings Call Q4",
+        "sourceLanguage": "en",
+        "mediaFileURI": "s3://speechlab-uploads/1730abc123_earnings-call.mp4"
+      }'
+    ```
+
+    ```json
+    {
+      "project": { "_id": "63a8e..." },
+      "transcription": { "_id": "65f1a..." }
+    }
+    ```
+  </Step>
+
+  <Step title="Poll until transcription is complete">
+    Poll `GET /projects/{projectId}` and check `transcription.status`. The transcription is done when `status === "COMPLETE"`.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/projects/63a8e... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "_id": "63a8e...",
+      "transcription": {
+        "_id": "65f1a...",
+        "status": "COMPLETE",
+        "segments": [
+          {
+            "_id": "66g2b...",
+            "content": "Welcome to the Q4 earnings call.",
+            "startTimeMs": 0,
+            "endTimeMs": 2400,
+            "speaker": "Speaker 1"
+          }
+        ]
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Edit transcript segments (optional)">
+    If reviewers find errors in the transcript, update segments in bulk using `POST /transcriptions/{id}/segments/edit-bulk`. You can update `content`, `startTimeMs`, `endTimeMs`, or `speaker` on any number of segments in one call.
+
+    ```bash
+    curl -X POST \
+      https://translate-api.speechlab.ai/v1/transcriptions/65f1a.../segments/edit-bulk \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "segments": [
+          {
+            "_id": "66g2b...",
+            "content": "Welcome to the Q4 2024 earnings call.",
+            "startTimeMs": 0,
+            "endTimeMs": 2600
+          }
+        ]
+      }'
+    ```
+
+    <Note>
+      Speaker labels are case-sensitive. Always copy speaker strings directly from the segment data — never construct them manually. `"Speaker 1"` and `"speaker 1"` are treated as different speakers.
+    </Note>
+  </Step>
+
+  <Step title="Start machine translation">
+    When the transcript is ready, trigger translation by calling `POST /translations` with the project ID and target language. This runs the MT pipeline.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/translations \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "projectId": "63a8e...",
+        "targetLanguage": "es"
+      }'
+    ```
+
+    ```json
+    {
+      "_id": "64b2f...",
+      "status": "SUBMITTED",
+      "targetLanguage": "es",
+      "inSyncWithLatestTranscript": true
+    }
+    ```
+
+    Store the translation `_id` for polling.
+  </Step>
+
+  <Step title="Poll until translation is complete">
+    Poll `GET /translations/{translationId}` until `status === "COMPLETE"`.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/translations/64b2f... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "_id": "64b2f...",
+      "status": "COMPLETE",
+      "targetLanguage": "es",
+      "inSyncWithLatestTranscript": true,
+      "segments": [
+        {
+          "_id": "67h3c...",
+          "content": "Bienvenidos a la conferencia de resultados del cuarto trimestre.",
+          "startTimeMs": 0,
+          "endTimeMs": 2600,
+          "speaker": "Speaker 1"
+        }
+      ]
+    }
+    ```
+
+    <Note>
+      The `inSyncWithLatestTranscript` flag is `true` when the translation reflects the current transcript. If you edit the transcript after translation has run, this flag flips to `false` — indicating the translation is stale and you may want to re-run it before dubbing.
+    </Note>
+  </Step>
+
+  <Step title="Edit translated segments (optional)">
+    If reviewers want to refine the translated text, update the translation segments in bulk. This works the same way as transcript editing.
+
+    ```bash
+    curl -X POST \
+      https://translate-api.speechlab.ai/v1/translations/64b2f.../segments/edit-bulk \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "segments": [
+          {
+            "_id": "67h3c...",
+            "content": "Bienvenidos a la conferencia de resultados del cuarto trimestre de 2024."
+          }
+        ]
+      }'
+    ```
+
+    <Warning>
+      Editing translation segments after a dub has already been created will clear the affected audio in `fileNameToDubs` and set `dub.isDubUpdated = false`. You'll need to call `POST /dubs/regenerateDub` and `POST /dubs/merge` to refresh the output. See [Edit segments and re-merge](/workflows/edit-and-remerge).
+    </Warning>
+  </Step>
+
+  <Step title="Start dubbing">
+    When the translation is ready and approved, trigger synthesis by calling `POST /dubs` with the translation ID and your preferred voice mode.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/dubs \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "translationId": "64b2f...",
+        "voiceMatchingMode": "source"
+      }'
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "SUBMITTED",
+      "mergeStatus": "NOT_STARTED",
+      "voiceMatchingMode": "source"
+    }
+    ```
+
+    <Note>
+      The API returns a 400 error with message `Translation must have status COMPLETE before a dub can be created` if you call this before the translation finishes. Always poll the translation to `COMPLETE` first.
+    </Note>
+  </Step>
+
+  <Step title="Poll until the dub is complete">
+    Poll `GET /dubs/{dubId}` until both `status === "COMPLETE"` and `mergeStatus === "COMPLETE"`.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/dubs/64c3g... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "COMPLETE",
+      "mergeStatus": "COMPLETE",
+      "isDubUpdated": true,
+      "medias": [
+        { "category": "video", "uri": "s3://.../target.mp4", "format": "mp4" },
+        { "category": "audio", "uri": "s3://.../target.mp3", "format": "mp3" }
+      ]
+    }
+    ```
+
+    Use `POST /media/getMediaPresignedURL` with the media `_id` to get a 1-hour download URL for each output file.
+  </Step>
+</Steps>

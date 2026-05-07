@@ -1,0 +1,152 @@
+---
+title: "Customize voices for each speaker in a dubbed video"
+description: "Assign different voice modes or stock voices to individual speakers — clone one speaker's voice while using a named ElevenLabs voice for another."
+---
+
+The voice customization workflow lets you control which voice each speaker uses in a dub. By default, all speakers inherit the same `voiceMatchingMode` set when the dub is created. When you need different voices for different speakers — such as cloning one speaker's voice while using a stock voice for another — use `customized` mode with per-speaker configuration.
+
+Use this workflow for content with multiple distinct speakers: interviews, panels, podcasts, or any video where speaker identity matters to the audience.
+
+<Steps>
+  <Step title="Build your per-speaker voice configuration">
+    Before patching, decide which voice each speaker should use. You can mix modes within a single dub:
+
+    - `"source"` — clones the original speaker's voice from the source audio
+    - `"native"` — uses a default stock TTS voice for the target language
+    - A specific `voiceId` (e.g. `"elevenlabs-rachel"`) with `"native"` mode — uses a named stock voice
+
+    You can also use the sentinel values `"Retain audio"` (keep the original audio unchanged) or `"Remove audio"` (silence that speaker's segments in the output).
+
+    <Note>
+      Voice cloning requires at least 10 seconds of clean, non-overlapping source speech per speaker. If a speaker has noisy or overlapping audio, use `"native"` mode for that speaker to avoid degraded clone quality.
+    </Note>
+  </Step>
+
+  <Step title="PATCH the translation with your voice configuration">
+    Update the translation's `customizedVoiceMatchingSpeakers` array. Speaker names must match the labels in your segments exactly — they are case-sensitive.
+
+    ```bash
+    curl -X PATCH \
+      https://translate-api.speechlab.ai/v1/translations/64b2f... \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "customizedVoiceMatchingSpeakers": [
+          {
+            "speaker": "Speaker 1",
+            "voiceMatchingMode": "source"
+          },
+          {
+            "speaker": "Speaker 2",
+            "voiceMatchingMode": "native",
+            "voiceId": "elevenlabs-rachel",
+            "voiceName": "Rachel"
+          },
+          {
+            "speaker": "Speaker 3",
+            "voiceMatchingMode": "source"
+          }
+        ]
+      }'
+    ```
+
+    ```json
+    {
+      "_id": "64b2f...",
+      "customizedVoiceMatchingSpeakers": [
+        { "speaker": "Speaker 1", "voiceMatchingMode": "source" },
+        { "speaker": "Speaker 2", "voiceMatchingMode": "native", "voiceId": "elevenlabs-rachel", "voiceName": "Rachel" },
+        { "speaker": "Speaker 3", "voiceMatchingMode": "source" }
+      ]
+    }
+    ```
+
+    <Warning>
+      The PATCH call alone does **not** re-synthesize any audio. The voice configuration is saved, but the dub output is not updated until you call `regenerateDub` in the next step. The backend automatically clears the `fileNameToDubs` audio cache for any speaker whose voice configuration changed.
+    </Warning>
+  </Step>
+
+  <Step title="Re-synthesize with the new voices">
+    Call `POST /dubs/regenerateDub` to re-run TTS for the affected speakers. Only segments whose `fileNameToDubs` entries were cleared (due to the voice change) will be re-synthesized.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/dubs/regenerateDub \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "dubId": "64c3g..."
+      }'
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "SUBMITTED"
+    }
+    ```
+
+    Poll `GET /dubs/{dubId}` until `status === "COMPLETE"`.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/dubs/64c3g... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "COMPLETE",
+      "mergeStatus": "COMPLETE",
+      "isDubUpdated": false
+    }
+    ```
+  </Step>
+
+  <Step title="Merge the updated audio into the final video">
+    After synthesis completes, call `POST /dubs/merge` to mix the new vocals track with the background audio and re-encode the video.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/dubs/merge \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "dubId": "64c3g..."
+      }'
+    ```
+
+    Poll `GET /dubs/{dubId}` until `mergeStatus === "COMPLETE"`.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/dubs/64c3g... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "COMPLETE",
+      "mergeStatus": "COMPLETE",
+      "isDubUpdated": true,
+      "medias": [
+        { "category": "video", "uri": "s3://.../target.mp4", "format": "mp4" },
+        { "category": "audio", "uri": "s3://.../target.mp3", "format": "mp3" }
+      ]
+    }
+    ```
+
+    Use `POST /media/getMediaPresignedURL` with the media `_id` to get a 1-hour download URL.
+  </Step>
+</Steps>
+
+## Voice ID format
+
+Stock voice IDs follow the pattern `{provider}-{name}`, for example:
+
+- `elevenlabs-rachel`
+- `elevenlabs-abc123`
+
+Use `GET /v1/languages` or browse the voice library in the API reference to see all available voice IDs for a given target language.
+
+<Tip>
+  If you're not sure which speakers appear in your video, fetch the transcription segments first and collect the unique `speaker` values. Copy them verbatim into your `customizedVoiceMatchingSpeakers` array — speaker labels are case-sensitive and must match exactly.
+</Tip>

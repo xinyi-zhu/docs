@@ -1,0 +1,61 @@
+---
+title: "SpeechLab AI Dubbing API: overview and environments"
+description: "Learn what the SpeechLab AI Dubbing API does, which of the five workflows fits your use case, and how to connect to the right environment."
+---
+
+The SpeechLab AI Dubbing API lets you upload a video or audio file in any of 50+ supported languages and receive a fully dubbed version in your target language — with the original speaker's voice cloned or a stock TTS voice applied. The entire pipeline (speech recognition → machine translation → speech synthesis → audio mix) runs asynchronously on GPU workers. You poll for completion or, once available, receive a webhook notification when the dub is ready.
+
+## What you can build
+
+Every use case maps to one of five workflows. Choose the one that matches how much control your integration needs.
+
+| You want to… | Workflow |
+| --- | --- |
+| Dub a video end-to-end with one API call | A — One-call dub |
+| Let humans review the transcript or translation before dubbing | B — Transcribe → review → dub |
+| Apply text edits to an already-finished dub | C — Edit and re-merge |
+| Assign different voices to different speakers | D — Voice customization |
+| Dub many videos as a batch and download a single zip | E — Batch export |
+
+<CardGroup cols={2}>
+  <Card title="One-call dub" icon="bolt" href="/workflows/one-call-dub">
+    Submit one request and get a finished dub with no intermediate steps.
+  </Card>
+  <Card title="Transcribe → review → dub" icon="magnifying-glass" href="/workflows/transcribe-review-dub">
+    Run ASR first, let humans review, then translate and synthesize.
+  </Card>
+  <Card title="Edit and re-merge" icon="pen-to-square" href="/workflows/edit-and-remerge">
+    Change specific segments in a finished dub and regenerate only what changed.
+  </Card>
+  <Card title="Voice customization" icon="microphone" href="/workflows/voice-customization">
+    Assign cloned or stock voices per speaker for full per-speaker control.
+  </Card>
+  <Card title="Batch export" icon="folder-open" href="/workflows/batch-export">
+    Group projects into a collection and download all dubs as a single zip.
+  </Card>
+</CardGroup>
+
+## Environments
+
+The API is available in three environments. Use development for testing and integration work; switch to production for customer traffic.
+
+| Environment | Base URL | Notes |
+| --- | --- | --- |
+| **Production** | `https://translate-api.speechlab.ai/v1` | Customer traffic; billed |
+| **Development** | `https://api-translate-dev.speechlab.ai/v1` | Pre-release; use for testing and integration work |
+
+<Note>
+  All examples in this documentation use the development base URL. Replace it with `https://translate-api.speechlab.ai/v1` before going to production.
+</Note>
+
+## Supported languages
+
+The API accepts source media in 50+ languages and can target any supported language for dubbing. Language codes follow BCP-47 (for example, `es`, `es-mx`, `pt-br`, `zh`, `zh-tw`, `nl-nl`). To retrieve the full list of supported language variants, call `GET /v1/languages`.
+
+<Tip>
+  Always use language codes from the API's language list rather than constructing them manually. The set of supported variants may expand over time.
+</Tip>
+
+## Support
+
+If something isn't documented or you run into an issue, email [support@speechlab.ai](mailto:support@speechlab.ai) or visit [speechlab.ai](https://speechlab.ai).

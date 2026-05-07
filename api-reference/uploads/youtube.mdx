@@ -1,0 +1,170 @@
+---
+title: "Import a YouTube video directly into a dub project"
+description: "Validate a YouTube URL, kick off an async download, and poll for completion before passing the resulting fileKey to a project creation call."
+---
+
+Rather than downloading a YouTube video yourself and uploading the file, you can point SpeechLab directly at a YouTube URL and let the platform fetch it for you. The import is asynchronous — you validate the URL, start the import, and then poll until the download completes. Once the import status reaches `COMPLETE`, the response contains a `fileKey` and `fileUuid` you can use exactly like a manually uploaded file.
+
+## Endpoints
+
+| Step | Method | Path |
+| --- | --- | --- |
+| 1. Validate URL | `POST` | `/uploads/validate-youtube-url` |
+| 2. Start import | `POST` | `/uploads/import-youtube` |
+| 3. Poll status | `GET` | `/uploads/youtube-import-status/{importId}` |
+
+---
+
+## Step 1 — Validate the YouTube URL
+
+```
+POST https://translate-api.speechlab.ai/v1/uploads/validate-youtube-url
+```
+
+Call this first to confirm the URL resolves to a public, accessible YouTube video before committing to an import job.
+
+### Request body
+
+<ParamField body="url" type="string" required>
+  The full YouTube video URL (e.g. `"https://www.youtube.com/watch?v=dQw4w9WgXcQ"`).
+</ParamField>
+
+### Response fields
+
+<ResponseField name="valid" type="boolean">
+  `true` if the URL points to a valid, publicly accessible YouTube video. `false` if the video is private, age-restricted, or the URL is malformed.
+</ResponseField>
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/uploads/validate-youtube-url \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+  }'
+```
+
+</CodeGroup>
+
+```json
+{
+  "valid": true
+}
+```
+
+---
+
+## Step 2 — Start the import
+
+```
+POST https://translate-api.speechlab.ai/v1/uploads/import-youtube
+```
+
+This kicks off an asynchronous download job. The endpoint returns immediately with an `importId` that you use to track progress.
+
+### Request body
+
+<ParamField body="url" type="string" required>
+  The same YouTube URL you validated in step 1.
+</ParamField>
+
+### Response fields
+
+<ResponseField name="importId" type="string">
+  An identifier for this import job. Pass it to the status endpoint to poll for completion.
+</ResponseField>
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/uploads/import-youtube \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+  }'
+```
+
+</CodeGroup>
+
+```json
+{
+  "importId": "yt_import_63f2a9b1c4e7d200148abcde"
+}
+```
+
+---
+
+## Step 3 — Poll for import status
+
+```
+GET https://translate-api.speechlab.ai/v1/uploads/youtube-import-status/{importId}
+```
+
+Poll this endpoint until the `status` field equals `COMPLETE`. At that point, `fileKey` and `fileUuid` are available for use in a project creation call.
+
+### Path parameters
+
+<ParamField path="importId" type="string" required>
+  The `importId` returned from the import call.
+</ParamField>
+
+### Response fields
+
+<ResponseField name="status" type="string">
+  The current state of the import job. Possible values follow the standard pipeline lifecycle: `NOT_STARTED`, `SUBMITTED`, `GENERATING`, `PROCESSING`, `COMPLETE`, or `ERROR`.
+</ResponseField>
+
+<ResponseField name="fileKey" type="string">
+  The S3 object key for the downloaded video. Available only when `status === "COMPLETE"`. Pass this as `mediaFileURI` in a project creation call.
+</ResponseField>
+
+<ResponseField name="fileUuid" type="string">
+  The stable S3 key prefix for all artifacts derived from this import. Available when `status === "COMPLETE"`.
+</ResponseField>
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/uploads/youtube-import-status/yt_import_63f2a9b1c4e7d200148abcde \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+```json
+{
+  "status": "COMPLETE",
+  "fileKey": "1730924800000_dQw4w9WgXcQ.mp4",
+  "fileUuid": "1730924800000"
+}
+```
+
+---
+
+## Using the imported file in a project
+
+Once `status === "COMPLETE"`, pass `fileKey` in the `mediaFileURI` field of any project creation endpoint:
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndDub \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "YouTube Import — French Dub",
+    "sourceLanguage": "en",
+    "targetLanguage": "fr",
+    "voiceMatchingMode": "source",
+    "mediaFileURI": "s3://speechlab-uploads/1730924800000_dQw4w9WgXcQ.mp4"
+  }'
+```
+
+</CodeGroup>
+
+<Note>
+  Poll the status endpoint every 5–10 seconds for active imports. Download time depends on video length and network conditions. Treat a job with no progress after 30 minutes as failed and check the `status` field for `"ERROR"`.
+</Note>

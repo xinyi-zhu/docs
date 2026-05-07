@@ -1,0 +1,134 @@
+---
+title: "SpeechLab data model: projects and resources"
+description: "Learn how SpeechLab organizes media into projects, transcriptions, translations, dubs, and media files — and how these resources relate to each other."
+---
+
+Every object you create through the SpeechLab API belongs to a hierarchy of MongoDB documents. Understanding this hierarchy lets you navigate API responses, build efficient polling logic, and target the right resource when editing or regenerating content.
+
+## Resource hierarchy
+
+The full tree looks like this:
+
+```
+Project
+  └── Content                       (the original media file)
+  └── Transcription                 (1:1 with Project)
+       └── TranscriptionSegment[]   (time-aligned source-language text)
+  └── Translation[]                 (one per target language)
+       └── TranslationSegment[]     (time-aligned translated text)
+       └── Dub[]                    (one per voiceMatchingMode variant)
+            └── Media[]             (output mp3/mp4/wav files)
+```
+
+Each level is a separate document with its own `_id`, `status`, and set of fields. The sections below describe each resource and the fields you'll interact with most often.
+
+---
+
+## Project
+
+The Project is the top-level container for a dubbing job. You create one with either `POST /projects/createProjectAndDub` (full pipeline, including transcription and dubbing) or `POST /projects/createProjectAndTranscribe` (transcription only, dub deferred).
+
+Key fields on a Project:
+
+- **`name`** — a human-readable label for the project.
+- **`projectType`** — `"account"` (personal) or `"team"` (shared workspace).
+- **`owner`** — the User ObjectId that owns the project.
+- **`status`** — aggregate pipeline status reflecting the overall progress of the job.
+- **`isAudioBook`** — set to `true` to switch the dub pipeline to audiobook mode, which adjusts synthesis pacing and formatting for long-form narration.
+- **`subtitleDisplaySettings`** — per-project subtitle styling (font, color, position) used by the subtitle editor.
+
+## Content
+
+The Content document represents the raw uploaded media. It holds:
+
+- **`fileUuid`** — the stable S3 key prefix used for all artifacts derived from this file (converted versions, compressed previews, dubbed outputs).
+- **`contentDuration`** — the duration of the source media in seconds; used for billing pre-flight checks.
+- **`language`** — the detected or specified source language.
+
+The Content document is created alongside the Project and does not change after upload.
+
+## Transcription
+
+The Transcription document holds the speech-to-text output for the source media. There is exactly one Transcription per Project.
+
+Its `status` field tracks the ASR (automatic speech recognition) pipeline. When `status === "COMPLETE"`, the `segments` array is populated with `TranscriptionSegment` documents — one per detected phrase.
+
+Each **TranscriptionSegment** contains:
+
+- **`content`** — the transcribed text.
+- **`startTimeMs`** / **`endTimeMs`** — the time range in milliseconds.
+- **`speaker`** — the diarized speaker label (e.g., `"Speaker 1"`, `"Speaker 2"`). Speaker labels are case-sensitive — always copy them from the segment data rather than constructing them yourself.
+- **`wordDetails`** — word-level timestamps for fine-grained alignment.
+
+## Translation
+
+A Translation document is created for each target language you request. Multiple Translations can exist on the same Project (one per language). Each Translation has its own `status` field tracking the machine translation pipeline.
+
+Key fields:
+
+- **`targetLanguage`** — the BCP-47 language code for the translation (e.g., `"es"`, `"pt-br"`).
+- **`status`** — the MT pipeline status.
+- **`inSyncWithLatestTranscript`** — `true` when the translation reflects the current transcript text. This flips to `false` if you edit the transcript after translation has already run, signaling that re-translation may be needed.
+
+## TranslationSegment
+
+Each Translation contains an array of TranslationSegment documents — one per source segment. In addition to `content`, `startTimeMs`, `endTimeMs`, and `speaker`, TranslationSegments carry a critical field:
+
+**`fileNameToDubs`** — a map keyed by `{language}-{voiceMatchingMode}` (called the "dub key", e.g., `"es-customized"`) that points to the synthesized audio file for that specific segment and dub variant. The dub pipeline reads this map to decide whether to synthesize a segment or simply concatenate an already-synthesized file.
+
+<Note>
+  Do not cache `fileNameToDubs` on the client side. The backend clears and rebuilds it automatically when you edit segments or update voice settings.
+</Note>
+
+## Dub
+
+A Dub document represents the synthesized output for a particular (Translation × voiceMatchingMode) combination. One Dub is created per variant you request.
+
+Unlike most resources, a Dub tracks **two independent status fields**:
+
+- **`status`** — the TTS synthesis pipeline. This becomes `COMPLETE` when per-segment audio has been generated.
+- **`mergeStatus`** — the audio-merge and video-encode pipeline. This becomes `COMPLETE` when the final mixed output file is ready for download.
+
+The `isDubUpdated` boolean tells you whether the Dub's synthesized audio matches the current segment text. If a user edits translation segments after a Dub is complete, `isDubUpdated` flips to `false`, indicating that you need to call `/dubs/regenerateDub` and then `/dubs/merge` to bring the Dub back in sync.
+
+<Warning>
+  `status === "COMPLETE"` on a Dub means synthesis is done, not that the final merged video is ready. Always check `mergeStatus === "COMPLETE"` before attempting to download the output.
+</Warning>
+
+## Media
+
+When a Dub's `mergeStatus` reaches `COMPLETE`, its `medias` array is populated with Media documents describing each output file:
+
+```json
+{
+  "medias": [
+    { "category": "video", "uri": "s3://.../target.mp4", "format": "mp4" },
+    { "category": "audio", "uri": "s3://.../target.mp3", "format": "mp3" }
+  ]
+}
+```
+
+To get a downloadable HTTPS URL, call `POST /media/get-presigned-url` with the media `_id`. Presigned URLs are valid for one hour.
+
+## voiceMatchingSpeakers
+
+When `voiceMatchingMode` is set to `customized`, the Dub uses the `voiceMatchingSpeakers` array to determine the synthesis strategy per speaker. Each entry maps a speaker label to a mode and optionally a specific voice:
+
+```json
+[
+  { "speaker": "Speaker 1", "voiceMatchingMode": "source" },
+  { "speaker": "Speaker 2", "voiceMatchingMode": "native", "voiceId": "elevenlabs-abc123", "voiceName": "Rachel" },
+  { "speaker": "Speaker 3", "voiceMatchingMode": "source" }
+]
+```
+
+Two special sentinel speaker values give you additional control over specific segments:
+
+- **`"Retain audio"`** — keep the original source audio for that segment without synthesizing anything.
+- **`"Remove audio"`** — silence that segment in the dubbed output.
+
+These sentinel values are useful when a segment contains music, sound effects, or speech that should not be dubbed.
+
+<Note>
+  All new Dubs are stored internally as `customized` regardless of the `voiceMatchingMode` you requested. The `voiceMatchingSpeakers` array is the canonical source of truth for how each speaker will be synthesized.
+</Note>

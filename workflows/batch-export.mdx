@@ -1,0 +1,124 @@
+---
+title: "Batch export: download dubs from multiple projects"
+description: "Group finished projects into a collection, trigger an export job, and download all dubbed files as a single zip via a presigned URL."
+---
+
+The batch export workflow lets you download dubbed output from multiple finished projects in one operation. You create a collection, assign projects to it, trigger an export job, and poll until a presigned zip download URL is ready. This is useful when you dub a batch of videos — for example, an entire course library or a season of episodes — and want to hand off all the files at once.
+
+All projects in the collection must have finished dubs before you export. The export job packages the dubbed media files into a zip and makes them available via a time-limited presigned URL.
+
+<Steps>
+  <Step title="Create a collection">
+    Call `POST /collections` to create a named collection. Collections are containers that group projects for bulk operations.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/collections \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Q4 Marketing Videos — Spanish"
+      }'
+    ```
+
+    ```json
+    {
+      "_id": "68j5k...",
+      "name": "Q4 Marketing Videos — Spanish",
+      "downloadUrl": null
+    }
+    ```
+
+    Store the collection `_id`.
+  </Step>
+
+  <Step title="Add projects to the collection">
+    For each project you want to include, call `PATCH /projects/{projectId}` and set the `collectionRef` field to your collection ID.
+
+    ```bash
+    curl -X PATCH https://translate-api.speechlab.ai/v1/projects/63a8e... \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "collectionRef": "68j5k..."
+      }'
+    ```
+
+    Repeat this call for every project you want in the export. A project can only belong to one collection at a time.
+
+    <Note>
+      All projects you add should have dubs with `status === "COMPLETE"` and `mergeStatus === "COMPLETE"` before triggering the export. Projects with incomplete dubs may be omitted from the zip or cause the export to fail.
+    </Note>
+  </Step>
+
+  <Step title="Trigger the export job">
+    Call `POST /projects/exportCollection/{collectionId}` to start the export. This queues an async job that packages all finished dubs in the collection into a zip file.
+
+    ```bash
+    curl -X POST \
+      https://translate-api.speechlab.ai/v1/projects/exportCollection/68j5k... \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "targetLanguage": "es",
+        "format": "mp4"
+      }'
+    ```
+
+    ```json
+    {
+      "collectionId": "68j5k...",
+      "status": "SUBMITTED"
+    }
+    ```
+
+    <Note>
+      Use `POST /dubs/check-export-billing` before triggering an export to confirm your account has sufficient credits. Accounts on invoice billing bypass per-call credit checks automatically.
+    </Note>
+  </Step>
+
+  <Step title="Poll the collection for the download URL">
+    Poll `GET /collections/{collectionId}` until the `downloadUrl` field is populated. When the export job finishes, the collection document is updated with a presigned S3 URL pointing to the zip archive.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/collections/68j5k... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    While the job is running:
+
+    ```json
+    {
+      "_id": "68j5k...",
+      "name": "Q4 Marketing Videos — Spanish",
+      "downloadUrl": null
+    }
+    ```
+
+    When the export is ready:
+
+    ```json
+    {
+      "_id": "68j5k...",
+      "name": "Q4 Marketing Videos — Spanish",
+      "downloadUrl": "https://s3.amazonaws.com/speechlab-exports/68j5k....zip?X-Amz-Expires=3600&..."
+    }
+    ```
+  </Step>
+
+  <Step title="Download the zip">
+    Use the `downloadUrl` to download the zip with a standard HTTP GET. The URL is a presigned S3 link valid for 1 hour.
+
+    ```bash
+    curl -L "https://s3.amazonaws.com/speechlab-exports/68j5k....zip?X-Amz-Expires=3600&..." \
+      -o my-dubbed-videos.zip
+    ```
+
+    <Warning>
+      Presigned download URLs expire after 1 hour. If your URL expires before you download the file, poll `GET /collections/{collectionId}` again — the export job does not need to re-run, but you may need to re-trigger the export to get a fresh URL.
+    </Warning>
+  </Step>
+</Steps>
+
+<Tip>
+  If you run batch dubbing jobs regularly, you can automate collection management: create a new collection per batch, assign projects as they finish, trigger the export after all dubs complete, and archive the collection ID for audit purposes.
+</Tip>

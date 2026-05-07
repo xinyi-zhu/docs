@@ -1,0 +1,187 @@
+---
+title: "Quickstart: dub a video with the SpeechLab Dubbing API"
+description: "Go from an MP4 file to a fully dubbed video in about 5 minutes. This guide walks through Workflow A — the single-call dubbing path."
+---
+
+This guide walks you through the fastest path to a finished dub: upload a file, create a project, and download the dubbed output. It uses Workflow A (`createProjectAndDub`), which chains transcription → translation → synthesis into a single API call. You'll need an account and credentials before you begin — if you don't have one yet, see [Authentication](/authentication) to create and confirm an account first.
+
+<Steps>
+  <Step title="Get an access token">
+    All API requests require a JWT bearer token. Call the login endpoint with your email and password to receive one.
+
+    ```bash
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/login \
+      -H "Content-Type: application/json" \
+      -d '{
+        "email": "you@example.com",
+        "password": "yourpassword"
+      }'
+    ```
+
+    The response returns a token bundle:
+
+    ```json
+    {
+      "user": {
+        "_id": "651dc...",
+        "email": "you@example.com"
+      },
+      "tokens": {
+        "accessToken": { "jwtToken": "eyJraWQ..." },
+        "idToken":     { "jwtToken": "eyJraWQ..." },
+        "refreshToken": { "token": "eyJjdHk..." }
+      }
+    }
+    ```
+
+    Store `tokens.accessToken.jwtToken` — you'll pass it as `$TOKEN` in every subsequent request.
+
+    <Note>
+      Access tokens expire after approximately 1 hour. Use `tokens.refreshToken.token` to mint a new access token without logging in again. See [Authentication](/authentication) for details.
+    </Note>
+  </Step>
+
+  <Step title="Upload your media file">
+    The API never proxies file bytes — you upload directly to S3 via a presigned URL. For files under 100 MB, use the single-URL flow:
+
+    ```bash
+    # Request a presigned upload URL
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/uploads/presigned-url \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "my-video.mp4",
+        "contentType": "video/mp4"
+      }'
+    ```
+
+    ```json
+    {
+      "url": "https://s3.amazonaws.com/speechlab-uploads-dev/...?X-Amz-...",
+      "fileKey": "1730..._my-video.mp4",
+      "fileUuid": "1730..."
+    }
+    ```
+
+    Then PUT your file bytes directly to the presigned URL:
+
+    ```bash
+    curl -X PUT "<presigned-url>" \
+      -H "Content-Type: video/mp4" \
+      --data-binary @my-video.mp4
+    ```
+
+    For files over 100 MB, use the multipart upload flow. See [File upload](/guides/file-upload) for the full protocol.
+
+    <Tip>
+      Keep the `fileKey` from the response — you'll use it to construct the S3 URI in the next step.
+    </Tip>
+  </Step>
+
+  <Step title="Create a project and start dubbing">
+    With the file uploaded, create a project and kick off the full pipeline in one call. Set `sourceLanguage` to the language spoken in your media and `targetLanguage` to the language you want dubbed.
+
+    ```bash
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/projects/createProjectAndDub \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "My Product Demo",
+        "sourceLanguage": "en",
+        "targetLanguage": "es",
+        "voiceMatchingMode": "source",
+        "mediaFileURI": "s3://speechlab-uploads-dev/1730..._my-video.mp4"
+      }'
+    ```
+
+    The response gives you the project and content IDs you'll need for polling:
+
+    ```json
+    {
+      "project": { "_id": "63a8e..." },
+      "content": { "_id": "63a8e..." }
+    }
+    ```
+
+    The `voiceMatchingMode` field controls how speech is synthesized:
+
+    | Mode | Behavior |
+    | --- | --- |
+    | `source` | Clones the original speaker's voice |
+    | `native` | Uses a stock target-language TTS voice |
+    | `customized` | Per-speaker voice config (see [Voice customization](/workflows/voice-customization)) |
+  </Step>
+
+  <Step title="Poll until the dub is complete">
+    The pipeline runs asynchronously. Poll the project endpoint every 5–10 seconds and check the dub status nested inside the response.
+
+    ```bash
+    curl https://api-translate-dev.speechlab.ai/v1/projects/63a8e... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    Drill into `translations[0].dubs[0].status`. The status progresses through these states:
+
+    ```
+    NOT_STARTED → SUBMITTED → GENERATING → PROCESSING → MLCOMPLETE → COMPLETE
+    ```
+
+    Typical end-to-end times:
+
+    | Source duration | Approximate wall-clock time |
+    | --- | --- |
+    | ≤ 1 minute | ~2 minutes |
+    | 1–5 minutes | ~5 minutes |
+    | 5–30 minutes | 15–40 minutes |
+    | > 30 minutes | Scales linearly with duration |
+
+    <Warning>
+      If no progress is seen after 1 hour, treat the job as failed — do not poll indefinitely. Back off to every 30 seconds for videos longer than 5 minutes.
+    </Warning>
+  </Step>
+
+  <Step title="Download the dubbed media">
+    When `dub.status === "COMPLETE"`, the `dub.medias` array contains the output files:
+
+    ```json
+    {
+      "medias": [
+        { "category": "video", "uri": "s3://.../target.mp4", "format": "mp4" },
+        { "category": "audio", "uri": "s3://.../target.mp3", "format": "mp3" }
+      ]
+    }
+    ```
+
+    Use the media `_id` to request a downloadable presigned URL, valid for 1 hour:
+
+    ```bash
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/media/getMediaPresignedURL \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "mediaId": "<media _id>"
+      }'
+    ```
+
+    The response returns an HTTPS URL you can download directly or hand to a browser or media player.
+  </Step>
+</Steps>
+
+## Next steps
+
+Now that you've run your first dub, explore the other workflows and features:
+
+<CardGroup cols={2}>
+  <Card title="Authentication" icon="key" href="/authentication">
+    Learn how to refresh tokens, register new accounts, and use Google SSO.
+  </Card>
+  <Card title="File upload" icon="upload" href="/guides/file-upload">
+    Use multipart upload for large files or import directly from YouTube.
+  </Card>
+  <Card title="Transcribe → review → dub" icon="magnifying-glass" href="/workflows/transcribe-review-dub">
+    Add a human review step before synthesis runs.
+  </Card>
+  <Card title="Error handling" icon="triangle-exclamation" href="/guides/error-handling">
+    Understand error shapes, status codes, and retry strategies.
+  </Card>
+</CardGroup>

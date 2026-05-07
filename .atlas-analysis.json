@@ -1,0 +1,158 @@
+{
+  "projectType": "api-service",
+  "projectName": "SpeechLab AI Dubbing API",
+  "projectDescription": "A REST API for AI-powered speech-to-speech dubbing that transcribes, translates, and synthesizes video and audio into 50+ languages with optional voice cloning.",
+  "theme": "luma",
+  "primaryColor": "#5B5BD6",
+  "lightColor": "#EEF0FF",
+  "darkColor": "#3D3DAB",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "authentication"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/data-model",
+              "concepts/status-lifecycle",
+              "concepts/voice-modes"
+            ]
+          },
+          {
+            "group": "Workflows",
+            "pages": [
+              "workflows/one-call-dub",
+              "workflows/transcribe-review-dub",
+              "workflows/edit-and-remerge",
+              "workflows/voice-customization",
+              "workflows/batch-export"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/file-upload",
+              "guides/polling",
+              "guides/error-handling",
+              "guides/rate-limits"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Auth",
+            "pages": [
+              "api-reference/auth/login",
+              "api-reference/auth/register",
+              "api-reference/auth/refresh-tokens",
+              "api-reference/auth/forgot-password"
+            ]
+          },
+          {
+            "group": "Projects",
+            "pages": [
+              "api-reference/projects/list",
+              "api-reference/projects/get",
+              "api-reference/projects/create-and-dub",
+              "api-reference/projects/create-and-transcribe",
+              "api-reference/projects/export"
+            ]
+          },
+          {
+            "group": "Translations & Dubs",
+            "pages": [
+              "api-reference/translations/create",
+              "api-reference/translations/get",
+              "api-reference/translations/update",
+              "api-reference/dubs/get",
+              "api-reference/dubs/regenerate",
+              "api-reference/dubs/merge"
+            ]
+          },
+          {
+            "group": "Uploads & Media",
+            "pages": [
+              "api-reference/uploads/presigned-url",
+              "api-reference/uploads/multipart",
+              "api-reference/uploads/youtube",
+              "api-reference/media/get-presigned-url"
+            ]
+          },
+          {
+            "group": "Voices & Collections",
+            "pages": [
+              "api-reference/voices/list",
+              "api-reference/voices/create",
+              "api-reference/collections/create",
+              "api-reference/collections/export"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "One-call end-to-end AI dubbing (Workflow A)",
+    "Human-in-the-loop transcript and translation review (Workflow B)",
+    "Post-dub segment editing and re-merge (Workflow C)",
+    "Per-speaker voice customization — source clone, native TTS, or stock voice (Workflow D)",
+    "Batch collection export as zip (Workflow E)",
+    "S3 multipart upload for files of any size",
+    "YouTube URL import",
+    "50+ source and target language support (BCP-47)",
+    "Speaker diarization and word-aligned transcripts",
+    "SRT subtitle generation and editing",
+    "Pronunciation dictionaries for audiobook TTS",
+    "Team and collaboration management",
+    "Credit-based and invoice billing"
+  ],
+  "publicApiSurface": [
+    "POST /auth/login",
+    "POST /auth/register",
+    "POST /auth/refresh-tokens",
+    "POST /auth/forgot-password",
+    "POST /auth/reset-password",
+    "GET /projects",
+    "GET /projects/{projectId}",
+    "POST /projects/createProjectAndDub",
+    "POST /projects/createProjectAndTranscribe",
+    "PATCH /projects/{projectId}",
+    "POST /projects/exportProject/{projectId}",
+    "POST /projects/exportCollection/{collectionId}",
+    "GET /translations/{translationId}",
+    "POST /translations",
+    "PATCH /translations/{translationId}",
+    "POST /translations/{translationId}/segments",
+    "GET /dubs/{dubId}",
+    "POST /dubs",
+    "POST /dubs/regenerateDub",
+    "POST /dubs/merge",
+    "POST /dubs/check-upload-billing",
+    "POST /dubs/check-export-billing",
+    "POST /uploads/initialize-multipart-upload",
+    "POST /uploads/get-multipart-preSigned-urls",
+    "POST /uploads/finalize-multipart-upload",
+    "POST /uploads/import-youtube",
+    "GET /uploads/youtube-import-status/{importId}",
+    "POST /media/getMediaPresignedURL",
+    "GET /voices",
+    "POST /voices",
+    "GET /voice-library",
+    "POST /collections",
+    "GET /collections/{collectionId}",
+    "POST /collaborations",
+    "GET /users/{userId}/balance"
+  ]
+}

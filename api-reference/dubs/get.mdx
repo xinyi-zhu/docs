@@ -1,0 +1,105 @@
+---
+title: "GET /dubs/{dubId} — fetch dub status and media URIs"
+description: "Retrieve a dub document by ID to check synthesis and merge pipeline status, the isDubUpdated flag, and output media URIs when complete."
+---
+
+Use `GET /dubs/{dubId}` to poll the status of a dub and, once complete, retrieve the output media URIs. A dub tracks two independent pipelines — synthesis (`status`) and the audio-merge/video-encode (`mergeStatus`) — so you need to check both fields depending on which operation you've triggered.
+
+## GET /dubs/{dubId}
+
+`GET https://translate-api.speechlab.ai/v1/dubs/{dubId}`
+
+### Path parameters
+
+<ParamField path="dubId" type="string" required>
+  The ID of the dub document. You can find this in the `translations[0].dubs[0]._id` path of a `GET /projects/{projectId}` response, or in the response body of `POST /dubs`.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/dubs/65d4b2e1f3a7c8d9e0f1a2b3 \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="id" type="string">
+  Unique identifier for the dub document.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Status of the **synthesis pipeline** (TTS run). Follows the standard lifecycle:
+
+  `NOT_STARTED` → `SUBMITTED` → `GENERATING` → `PROCESSING` → `MLCOMPLETE` → `COMPLETE`
+
+  `COMPLETE` here means per-segment audio has been synthesized. It does not mean the final merged video is ready — check `mergeStatus` for that.
+</ResponseField>
+
+<ResponseField name="mergeStatus" type="string">
+  Status of the **audio-mix and video-encode pipeline**. Follows the same status lifecycle as `status`.
+
+  `mergeStatus` is updated independently when you call `POST /dubs/merge`. It transitions from `SUBMITTED` back to `COMPLETE` when the merge worker finishes. `status` is unaffected by merge operations.
+</ResponseField>
+
+<ResponseField name="isDubUpdated" type="boolean">
+  Indicates whether the current dub output reflects all segment edits.
+
+  Set to `false` automatically when segment text is edited via `POST /translations/{translationId}/segments`, signaling that re-synthesis and a new merge are needed. Returns to `true` after a successful `POST /dubs/merge`.
+</ResponseField>
+
+<ResponseField name="medias" type="array">
+  Array of output media objects. Populated once `mergeStatus === "COMPLETE"`. Each object contains:
+
+  <Expandable title="Media object fields">
+    <ResponseField name="medias[].category" type="string">
+      The type of output: `"video"` or `"audio"`.
+    </ResponseField>
+    <ResponseField name="medias[].uri" type="string">
+      S3 URI for this media file (for example, `"s3://speechlab-output/...target.mp4"`). Use `POST /media/getMediaPresignedURL` with the media `_id` to get a downloadable HTTPS URL valid for 1 hour.
+    </ResponseField>
+    <ResponseField name="medias[].format" type="string">
+      File format: `"mp4"`, `"mp3"`, or `"wav"`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example response
+
+```json
+{
+  "_id": "65d4b2e1f3a7c8d9e0f1a2b3",
+  "translationId": "64c2a3f1b7e8d9f0a1b2c3d4",
+  "targetLanguage": "es",
+  "voiceMatchingMode": "source",
+  "status": "COMPLETE",
+  "mergeStatus": "COMPLETE",
+  "isDubUpdated": true,
+  "medias": [
+    {
+      "_id": "65d4b2e1f3a7c8d9e0f1a2b4",
+      "category": "video",
+      "uri": "s3://speechlab-output/65d4b2e1f3a7c8d9e0f1a2b3/target.mp4",
+      "format": "mp4"
+    },
+    {
+      "_id": "65d4b2e1f3a7c8d9e0f1a2b5",
+      "category": "audio",
+      "uri": "s3://speechlab-output/65d4b2e1f3a7c8d9e0f1a2b3/target.mp3",
+      "format": "mp3"
+    }
+  ]
+}
+```
+
+<Note>
+  When `mergeStatus === "COMPLETE"`, pass each media object's `_id` to `POST /media/getMediaPresignedURL` to obtain a time-limited HTTPS download URL. The S3 URIs in `medias[].uri` are not directly accessible without a presigned URL.
+</Note>
+
+<Warning>
+  `status === "COMPLETE"` means synthesis finished — it does **not** mean the merged video is ready. Always check `mergeStatus === "COMPLETE"` before attempting to download the final output.
+</Warning>

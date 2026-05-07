@@ -1,0 +1,108 @@
+---
+title: "Voice matching modes for AI dubbing"
+description: "Choose how SpeechLab synthesizes dubbed speech: clone the speaker's voice, use a stock TTS voice, or assign different voices per speaker."
+---
+
+When you create a dub, you choose how SpeechLab synthesizes the dubbed speech by setting `voiceMatchingMode`. This single field controls whether the output sounds like the original speaker, a stock text-to-speech voice, or a custom combination that differs per speaker. Understanding the three modes helps you pick the right synthesis strategy for your content.
+
+## Available modes
+
+| Mode | What it does | When to use |
+|------|-------------|-------------|
+| `source` | Clones each speaker's voice from the source audio and applies it to the dubbed speech | You want the dubbed output to sound like the original speaker — ideal for interviews, documentaries, and narrated content |
+| `native` | Uses a stock target-language TTS voice | You want a clean, neutral voice regardless of who is speaking — good for e-learning, tutorials, or when source audio is noisy |
+| `customized` | Applies per-speaker configuration from the `customizedVoiceMatchingSpeakers` array | You want different voices for different speakers — e.g., host gets a cloned voice, guest gets a stock voice |
+
+<Note>
+  All dubs are stored internally as `customized` regardless of which mode you request. The `customizedVoiceMatchingSpeakers` array is the canonical source of truth for how each speaker is synthesized.
+</Note>
+
+## Using `source` and `native` modes
+
+For `source` and `native`, you set `voiceMatchingMode` directly on the dub request. The API applies the same strategy to every speaker in the content.
+
+```bash
+curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndDub \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "My Product Demo",
+    "sourceLanguage": "en",
+    "targetLanguage": "es",
+    "voiceMatchingMode": "source",
+    "mediaFileURI": "s3://speechlab-uploads/my-video.mp4"
+  }'
+```
+
+## Using `customized` mode
+
+`customized` mode lets you assign a different `voiceMatchingMode` — and optionally a specific voice — to each speaker individually. You provide a `customizedVoiceMatchingSpeakers` array where each entry maps a speaker label to its synthesis settings.
+
+```json
+[
+  {
+    "speaker": "Speaker 1",
+    "voiceMatchingMode": "source"
+  },
+  {
+    "speaker": "Speaker 2",
+    "voiceMatchingMode": "native",
+    "voiceId": "elevenlabs-abc123",
+    "voiceName": "Rachel"
+  },
+  {
+    "speaker": "Speaker 3",
+    "voiceMatchingMode": "native"
+  }
+]
+```
+
+In this example:
+- Speaker 1 gets a cloned voice based on their source audio.
+- Speaker 2 gets a specific stock voice identified by `voiceId`.
+- Speaker 3 gets a stock voice in the target language, without specifying which one.
+
+### Updating voice settings after dubbing
+
+If you want to change voice settings on an existing translation, `PATCH` the translation with the updated `customizedVoiceMatchingSpeakers` array, then call `POST /dubs/regenerateDub` to re-synthesize the affected segments:
+
+```bash
+curl -X PATCH https://translate-api.speechlab.ai/v1/translations/{translationId} \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "customizedVoiceMatchingSpeakers": [
+      { "speaker": "Speaker 1", "voiceMatchingMode": "source" },
+      { "speaker": "Speaker 2", "voiceMatchingMode": "native", "voiceId": "elevenlabs-rachel" }
+    ]
+  }'
+```
+
+<Note>
+  The `PATCH` alone does not re-synthesize audio. You must follow it with `POST /dubs/regenerateDub`. The backend automatically clears `fileNameToDubs` for affected speakers so the synthesis pipeline knows which segments to regenerate.
+</Note>
+
+## Sentinel speaker values
+
+In addition to named speakers, two special values can appear in the `customizedVoiceMatchingSpeakers` array (or in segment `speaker` fields) to control specific segments without synthesis:
+
+- **`"Retain audio"`** — keeps the original source audio for that segment. No TTS is applied.
+- **`"Remove audio"`** — silences that segment in the dubbed output.
+
+These are useful for segments that contain music, sound effects, or speech that should pass through unchanged or be removed entirely.
+
+## Voice cloning quality
+
+Voice cloning (`voiceMatchingMode: "source"`) works best when the source audio contains clear, clean speech. To get good clone quality:
+
+<Tip>
+  Each speaker needs at least **10 seconds of clean, uninterrupted speech** in the source file. If a speaker has less audio than this, or if the source has background noise or overlapping speech, switch that speaker to `"native"` mode instead.
+</Tip>
+
+## Language codes
+
+All `targetLanguage` values follow the **BCP-47** standard. Use `GET /v1/languages` to retrieve the full list of supported language variants. Common examples include `es`, `es-mx`, `pt-br`, `zh`, `zh-tw`, and `nl-nl`.
+
+<Warning>
+  Speaker labels in `customizedVoiceMatchingSpeakers` are case-sensitive. Use `"Speaker 1"`, not `"speaker 1"`. Always copy speaker labels directly from the segment data returned by the API.
+</Warning>

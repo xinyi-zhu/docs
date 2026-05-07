@@ -1,0 +1,69 @@
+---
+title: "POST /dubs/merge — rebuild and re-encode the video"
+description: "Trigger the audio-mix and video-encode pipeline for a dub. Combines per-segment vocals with the background track and produces the final output file."
+---
+
+Use `POST /dubs/merge` to rebuild the final dubbed video after synthesis is complete. The merge worker takes each segment's synthesized audio from `fileNameToDubs`, mixes the vocals track with the source-separated background audio, and encodes the final MP4. This pipeline runs independently from synthesis — track its progress with `mergeStatus` on the dub document.
+
+<Note>
+  Merge rebuilds the vocals track entirely from per-segment audio. It does **not** patch or edit the previously merged file. If any segment is missing audio when merge runs, the worker re-synthesizes it automatically before mixing.
+</Note>
+
+## POST /dubs/merge
+
+`POST https://translate-api.speechlab.ai/v1/dubs/merge`
+
+### Request body
+
+<ParamField body="dubId" type="string" required>
+  The ID of the dub to merge. The dub's synthesis pipeline (`status`) should be `COMPLETE` before calling merge, though the merge endpoint will handle any remaining missing audio.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/dubs/merge \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "dubId": "65d4b2e1f3a7c8d9e0f1a2b3"
+  }'
+```
+
+</CodeGroup>
+
+The response returns the dub document with `mergeStatus` set to `SUBMITTED`:
+
+```json
+{
+  "_id": "65d4b2e1f3a7c8d9e0f1a2b3",
+  "status": "COMPLETE",
+  "mergeStatus": "SUBMITTED",
+  "isDubUpdated": false
+}
+```
+
+Poll `GET /dubs/{dubId}` until `mergeStatus === "COMPLETE"`. When complete, `isDubUpdated` flips to `true` and `medias` contains the output URIs.
+
+### Full sequence: edit → regenerate → merge
+
+<Steps>
+  <Step title="Edit segments or voice assignments">
+    Edit translated text with `POST /translations/{translationId}/segments`, or update voice assignments with `PATCH /translations/{translationId}`. The API automatically clears affected `fileNameToDubs` entries and sets `isDubUpdated = false`.
+  </Step>
+  <Step title="Re-synthesize">
+    Call `POST /dubs/regenerateDub` with the `dubId`. Poll `GET /dubs/{dubId}` until `status === "COMPLETE"`.
+  </Step>
+  <Step title="Merge">
+    Call `POST /dubs/merge` with the same `dubId`. Poll `GET /dubs/{dubId}` until `mergeStatus === "COMPLETE"`.
+  </Step>
+  <Step title="Download">
+    Use `POST /media/getMediaPresignedURL` with the media `_id` from `dub.medias` to obtain a time-limited HTTPS download URL.
+  </Step>
+</Steps>
+
+<Warning>
+  Calling `POST /dubs/merge` without first running `POST /dubs/regenerateDub` on edited segments will still produce a merged video, but segments with cleared `fileNameToDubs` entries will be re-synthesized inline during the merge — this may increase merge time and is not the recommended sequence for predictable results.
+</Warning>

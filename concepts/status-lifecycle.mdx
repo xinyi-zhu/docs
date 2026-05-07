@@ -1,0 +1,118 @@
+---
+title: "Job status lifecycle and polling"
+description: "Learn the status lifecycle shared by all async SpeechLab resources, how a Dub's dual status fields work, and recommended polling cadences."
+---
+
+Every async resource in the SpeechLab API — Project, Transcription, Translation, and Dub — shares the same `status` enum. Knowing what each value means and when transitions happen lets you build reliable polling loops and handle failures gracefully.
+
+## Status flow
+
+All resources move through the following states in order:
+
+```
+NOT_STARTED → SUBMITTED → GENERATING → PROCESSING → MLCOMPLETE → COMPLETE
+                                                                   ↘
+                                                                  ERROR
+```
+
+A resource can only move forward. Once it reaches `COMPLETE` or `ERROR`, it does not change status again (unless you trigger a new job such as `regenerateDub` or `merge`, which starts a new progression on the same document).
+
+## Status reference
+
+| Status | Meaning |
+|--------|---------|
+| `NOT_STARTED` | The document has been created but the worker has not yet been triggered. |
+| `SUBMITTED` | The job has been written to the S3 incoming queue and a GPU worker has picked it up. |
+| `GENERATING` | The worker is actively processing the pre-synthesis phase (e.g., running ASR or MT). |
+| `PROCESSING` | The worker is in the synthesis, mix, or encode phase. |
+| `MLCOMPLETE` | The ML worker has finished; the API is performing post-processing and writing results. |
+| `COMPLETE` | The job is done and output is available. |
+| `ERROR` | The job failed. Stop polling and inspect the response for details. |
+
+## Dub-specific: `status` vs `mergeStatus`
+
+A Dub document has **two independent status fields** because synthesis and final assembly are separate pipelines:
+
+- **`status`** — tracks the TTS synthesis pipeline. Reaches `COMPLETE` when per-segment audio files have been generated.
+- **`mergeStatus`** — tracks the audio-merge and video-encode pipeline. Reaches `COMPLETE` when the final dubbed video or audio file is ready to download.
+
+After you call `POST /dubs/merge`, `mergeStatus` resets to `SUBMITTED` and progresses through to `COMPLETE` independently of `status`. The synthesis `status` is unaffected by merge operations.
+
+<Warning>
+  Do not use `status === "COMPLETE"` alone as your signal to download a dubbed video. You must also confirm `mergeStatus === "COMPLETE"`. If `mergeStatus` is not yet `COMPLETE`, the final output file does not exist yet.
+</Warning>
+
+The typical flow for a Dub after calling `POST /dubs/merge` looks like this:
+
+<Steps>
+  <Step title="Synthesis complete">
+    `status === "COMPLETE"` — per-segment audio is ready. The Dub's `medias` array may not yet contain the final merged file.
+  </Step>
+  <Step title="Merge submitted">
+    After `POST /dubs/merge`, `mergeStatus` moves to `SUBMITTED`, then `GENERATING`, then `PROCESSING`.
+  </Step>
+  <Step title="Merge complete">
+    `mergeStatus === "COMPLETE"` — the final mixed video or audio file is in `dub.medias` and ready for download.
+  </Step>
+</Steps>
+
+## Polling cadence
+
+The SpeechLab pipeline is asynchronous and runs on GPU workers. Poll `GET /projects/{projectId}` or `GET /dubs/{dubId}` at a rate appropriate to the expected job duration:
+
+| Job duration | Recommended interval |
+|---|---|
+| Short jobs (≤ 1 min source) | Every 5–10 seconds |
+| Medium jobs (1–5 min source) | Every 10–15 seconds |
+| Long jobs (> 5 min source) | Back off to every 30 seconds |
+
+<Tip>
+  For the One-Call Dub workflow (Workflow A), polling `GET /projects/{projectId}` and reading `translations[0].dubs[0].status` and `translations[0].dubs[0].mergeStatus` is the simplest approach — one call gives you the full tree.
+</Tip>
+
+**Stale job handling:** If a job has not made progress after one hour, treat it as `ERROR`. Do not poll indefinitely — a stuck worker should be retried via a fresh request, not waited on.
+
+```json
+{
+  "code": 400,
+  "message": "Human-readable description"
+}
+```
+
+## Polling example
+
+The following example polls a project until the first dub is complete:
+
+```bash
+PROJECT_ID="63a8e..."
+TOKEN="eyJraWQ..."
+
+while true; do
+  RESPONSE=$(curl -s \
+    "https://translate-api.speechlab.ai/v1/projects/$PROJECT_ID" \
+    -H "Authorization: Bearer $TOKEN")
+
+  STATUS=$(echo "$RESPONSE" | jq -r '.translations[0].dubs[0].status')
+  MERGE_STATUS=$(echo "$RESPONSE" | jq -r '.translations[0].dubs[0].mergeStatus')
+
+  echo "status=$STATUS mergeStatus=$MERGE_STATUS"
+
+  if [ "$STATUS" = "COMPLETE" ] && [ "$MERGE_STATUS" = "COMPLETE" ]; then
+    echo "Dub is ready."
+    break
+  elif [ "$STATUS" = "ERROR" ] || [ "$MERGE_STATUS" = "ERROR" ]; then
+    echo "Job failed."
+    break
+  fi
+
+  sleep 10
+done
+```
+
+## Webhook alternative
+
+To avoid polling altogether, you can configure a webhook receiver to receive a `POST` request when a job completes.
+
+<Note>
+  Customer-facing webhooks for dub completion are currently on the roadmap. Until then, poll `GET /projects/{projectId}` or `GET /dubs/{dubId}` as shown above. The current webhook endpoints in the API (`/dubs/completeDubJob`, `/transcriptions/completeTranscriptionJob`, etc.) are internal callbacks used by ML workers, not customer-facing.
+</Note>

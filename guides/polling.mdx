@@ -1,0 +1,185 @@
+---
+title: "Poll for async job completion in SpeechLab dubbing"
+description: "All SpeechLab dubbing jobs are async. Learn how to poll transcription, translation, and dub resources — including cadence, timeouts, and bash examples."
+---
+
+Every pipeline stage in SpeechLab — transcription, translation, and dubbing — runs asynchronously on GPU workers. When you trigger a job, the API returns immediately with a resource ID and an initial status. You then poll a GET endpoint at regular intervals until the status reaches `COMPLETE` (or `ERROR`). All async resources share the same status enum, so the same polling logic applies everywhere.
+
+## The status enum
+
+```
+NOT_STARTED → SUBMITTED → GENERATING → PROCESSING → MLCOMPLETE → COMPLETE
+                                                                   ↘
+                                                                  ERROR
+```
+
+| Status | Meaning |
+| --- | --- |
+| `NOT_STARTED` | Document created but no worker has picked it up yet |
+| `SUBMITTED` | Job is queued; an ML worker has acknowledged it |
+| `GENERATING` | Worker is actively processing (pre-synthesis phase) |
+| `PROCESSING` | Worker is in the synthesis, mix, or encode phase |
+| `MLCOMPLETE` | Worker finished; API is completing post-processing |
+| `COMPLETE` | Done — output is available |
+| `ERROR` | Job failed — stop polling and investigate |
+
+## Polling cadence
+
+Use these intervals to balance responsiveness against unnecessary API calls:
+
+- **Active jobs** (just submitted, or status is `SUBMITTED`/`GENERATING`): poll every **5–10 seconds**.
+- **Long-running jobs** (status is `PROCESSING` for a >5 min video): back off to every **30 seconds**.
+- **Stale jobs** (no status change for more than **1 hour**): treat as `ERROR`. Do not poll indefinitely — set a deadline in your polling loop.
+
+## Polling by resource type
+
+### Transcription
+
+After calling `POST /projects/createProjectAndTranscribe`, poll the project endpoint and check `transcription.status`:
+
+```bash
+curl https://translate-api.speechlab.ai/v1/projects/PROJECT_ID \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Look for `status` in the `transcription` object:
+
+```json
+{
+  "transcription": {
+    "_id": "63a8e...",
+    "status": "PROCESSING"
+  }
+}
+```
+
+When `transcription.status === "COMPLETE"`, the transcript segments are ready.
+
+### Translation
+
+After calling `POST /translations`, poll the translation endpoint directly using the translation ID:
+
+```bash
+curl https://translate-api.speechlab.ai/v1/translations/TRANSLATION_ID \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "_id": "63b1f...",
+  "status": "GENERATING",
+  "targetLanguage": "es"
+}
+```
+
+When `status === "COMPLETE"`, the translated segments are available and you can trigger a dub.
+
+<Warning>
+  You cannot create a dub until the translation reaches `COMPLETE`. Attempting to do so returns a 400 error: `Translation must have status COMPLETE before a dub can be created`.
+</Warning>
+
+### Dub
+
+Dubs have two independent status fields: `status` (the TTS synthesis pipeline) and `mergeStatus` (the audio mix and video encode pipeline). You must check **both** depending on what you're waiting for.
+
+Poll `GET /dubs/{dubId}` or use the project endpoint:
+
+```bash
+curl https://translate-api.speechlab.ai/v1/dubs/DUB_ID \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "_id": "63c2a...",
+  "status": "COMPLETE",
+  "mergeStatus": "PROCESSING",
+  "medias": []
+}
+```
+
+| Waiting for | Field to check | Terminal value |
+| --- | --- | --- |
+| Initial synthesis (full pipeline) | `status` | `COMPLETE` |
+| Re-merge after segment edits | `mergeStatus` | `COMPLETE` |
+| Full output (video/audio files) | Both `status` and `mergeStatus` | Both `COMPLETE` |
+
+When both fields are `COMPLETE`, `dub.medias` contains the output file URIs.
+
+<Note>
+  After calling `POST /dubs/merge`, `mergeStatus` resets to `SUBMITTED` and `status` is unaffected. Check `mergeStatus` separately after triggering a re-merge.
+</Note>
+
+## Polling via the project endpoint
+
+If you used `POST /projects/createProjectAndDub` (the one-call flow), you can poll the project and drill into the nested dub status:
+
+```bash
+curl https://translate-api.speechlab.ai/v1/projects/PROJECT_ID \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+The response path to check: `translations[0].dubs[0].status`
+
+```json
+{
+  "_id": "63a8e...",
+  "translations": [
+    {
+      "_id": "63b1f...",
+      "status": "COMPLETE",
+      "dubs": [
+        {
+          "_id": "63c2a...",
+          "status": "COMPLETE",
+          "mergeStatus": "COMPLETE",
+          "medias": [
+            { "category": "video", "uri": "s3://.../target.mp4", "format": "mp4" },
+            { "category": "audio", "uri": "s3://.../target.mp3", "format": "mp3" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+## Polling loop example
+
+Here is a minimal bash polling loop for waiting on a dub to complete:
+
+```bash
+#!/usr/bin/env bash
+DUB_ID="63c2a..."
+TOKEN="eyJraWQ..."
+DEADLINE=$(($(date +%s) + 3600))  # 1-hour timeout
+
+while true; do
+  if [ $(date +%s) -ge $DEADLINE ]; then
+    echo "Timed out after 1 hour — treating as ERROR"
+    exit 1
+  fi
+
+  RESPONSE=$(curl -sf https://translate-api.speechlab.ai/v1/dubs/$DUB_ID \
+    -H "Authorization: Bearer $TOKEN")
+
+  STATUS=$(echo "$RESPONSE" | jq -r '.status')
+  MERGE_STATUS=$(echo "$RESPONSE" | jq -r '.mergeStatus')
+
+  echo "status=$STATUS mergeStatus=$MERGE_STATUS"
+
+  if [ "$STATUS" = "COMPLETE" ] && [ "$MERGE_STATUS" = "COMPLETE" ]; then
+    echo "Dub is ready"
+    break
+  elif [ "$STATUS" = "ERROR" ] || [ "$MERGE_STATUS" = "ERROR" ]; then
+    echo "Job failed — contact support@speechlab.ai with your project ID"
+    exit 1
+  fi
+
+  sleep 10
+done
+```
+
+## Webhook alternative
+
+Customer-facing webhooks (push notifications on job completion) are on the roadmap but not yet available. Currently, webhooks are used internally for ML worker → API callbacks only. Until customer webhooks ship, polling is the supported approach.

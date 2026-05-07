@@ -1,0 +1,114 @@
+---
+title: "GET /translations/{translationId} — fetch translation"
+description: "Retrieve a translation document by ID, including its status, target language, sync state, and the full array of translated segments."
+---
+
+Use `GET /translations/{translationId}` to check the progress of a translation task and, once complete, inspect its translated segments. You'll call this endpoint repeatedly while polling for `status === "COMPLETE"` before creating a dub.
+
+## GET /translations/{translationId}
+
+`GET https://translate-api.speechlab.ai/v1/translations/{translationId}`
+
+### Path parameters
+
+<ParamField path="translationId" type="string" required>
+  The ID of the translation document returned when you called `POST /translations`.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/translations/64c2a3f1b7e8d9f0a1b2c3d4 \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+### Response fields
+
+<ResponseField name="id" type="string">
+  Unique identifier for the translation document. Equivalent to `_id` in the raw MongoDB document.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Current pipeline status. Follows the standard lifecycle:
+
+  `NOT_STARTED` → `SUBMITTED` → `GENERATING` → `PROCESSING` → `MLCOMPLETE` → `COMPLETE`
+
+  A status of `ERROR` means the job failed. You must reach `COMPLETE` before creating a dub.
+</ResponseField>
+
+<ResponseField name="targetLanguage" type="string">
+  BCP-47 code for the language this translation targets (for example, `"es"` or `"pt-br"`).
+</ResponseField>
+
+<ResponseField name="inSyncWithLatestTranscript" type="boolean">
+  Indicates whether this translation reflects the current state of the source transcript.
+
+  This flag is set to `false` when the source transcript is edited after the translation was created — for example, if a reviewer corrects a word in the transcription. When `false`, the translated text may not match the updated source. Re-run `POST /translations` (or `POST /translations/regenerateTranslation`) to bring them back into sync.
+</ResponseField>
+
+<ResponseField name="segments" type="array">
+  Array of translated segment objects. Each segment contains:
+
+  <Expandable title="Segment fields">
+    <ResponseField name="segments[].id" type="string">
+      Unique segment identifier.
+    </ResponseField>
+    <ResponseField name="segments[].content" type="string">
+      The translated text for this segment.
+    </ResponseField>
+    <ResponseField name="segments[].startTimeMs" type="number">
+      Segment start time in milliseconds, aligned with the source media.
+    </ResponseField>
+    <ResponseField name="segments[].endTimeMs" type="number">
+      Segment end time in milliseconds.
+    </ResponseField>
+    <ResponseField name="segments[].speaker" type="string">
+      Speaker label copied from the transcription (for example, `"Speaker 1"`). Speaker labels are case-sensitive — always use the value from the segment data.
+    </ResponseField>
+    <ResponseField name="segments[].fileNameToDubs" type="object">
+      Map of dub keys to synthesized audio filenames. Keyed by `{language}-{voiceMatchingMode}` (for example, `"es-source"`). The dub pipeline uses this map to determine which segments need re-synthesis. Entries are cleared automatically when a segment is edited.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example response
+
+```json
+{
+  "_id": "64c2a3f1b7e8d9f0a1b2c3d4",
+  "projectId": "63a8e1f2c4b5d6e7f8a9b0c1",
+  "targetLanguage": "es",
+  "status": "COMPLETE",
+  "inSyncWithLatestTranscript": true,
+  "segments": [
+    {
+      "_id": "64c2a3f1b7e8d9f0a1b2c3d5",
+      "content": "Hola, bienvenidos a nuestra demostración de producto.",
+      "startTimeMs": 0,
+      "endTimeMs": 3200,
+      "speaker": "Speaker 1",
+      "fileNameToDubs": {
+        "es-source": "segments/64c2a3f1b7e8d9f0a1b2c3d5_es-source.mp3"
+      }
+    },
+    {
+      "_id": "64c2a3f1b7e8d9f0a1b2c3d6",
+      "content": "Hoy les mostraré cómo funciona nuestra plataforma.",
+      "startTimeMs": 3400,
+      "endTimeMs": 7100,
+      "speaker": "Speaker 1",
+      "fileNameToDubs": {
+        "es-source": "segments/64c2a3f1b7e8d9f0a1b2c3d6_es-source.mp3"
+      }
+    }
+  ]
+}
+```
+
+<Note>
+  When `inSyncWithLatestTranscript` is `false`, the dub you create from this translation may not match the latest version of the transcript. Review the translated segments and re-translate if accuracy is important before proceeding to synthesis.
+</Note>

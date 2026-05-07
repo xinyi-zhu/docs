@@ -1,0 +1,61 @@
+---
+title: "POST /dubs/regenerateDub — re-synthesize segments"
+description: "Re-run TTS synthesis for any segments that lack audio, typically after editing segment text or reassigning per-speaker voice settings."
+---
+
+Use `POST /dubs/regenerateDub` after editing translated segments or changing per-speaker voice assignments. The endpoint re-synthesizes only the segments whose `fileNameToDubs` entries have been cleared — it does not re-synthesize the entire dub. After regeneration completes, call `POST /dubs/merge` to rebuild the final video.
+
+## POST /dubs/regenerateDub
+
+`POST https://translate-api.speechlab.ai/v1/dubs/regenerateDub`
+
+### When to call this endpoint
+
+- After editing segment text with `POST /translations/{translationId}/segments`: the API clears the `fileNameToDubs` entries for edited segments. `regenerateDub` re-synthesizes those segments.
+- After updating `customizedVoiceMatchingSpeakers` with `PATCH /translations/{translationId}`: the API clears entries for affected speakers. `regenerateDub` re-synthesizes them with the new voice.
+
+### Request body
+
+<ParamField body="dubId" type="string" required>
+  The ID of the dub to regenerate. Only segments within this dub that lack a `fileNameToDubs` entry are re-synthesized.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/dubs/regenerateDub \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "dubId": "65d4b2e1f3a7c8d9e0f1a2b3"
+  }'
+```
+
+</CodeGroup>
+
+The response returns the updated dub document with `status` set to `SUBMITTED`. Poll `GET /dubs/{dubId}` until `status === "COMPLETE"` before calling `POST /dubs/merge`.
+
+```json
+{
+  "_id": "65d4b2e1f3a7c8d9e0f1a2b3",
+  "status": "SUBMITTED",
+  "mergeStatus": "COMPLETE",
+  "isDubUpdated": false
+}
+```
+
+<Note>
+  `regenerateDub` updates the `status` field on the dub. It does not trigger a merge — `mergeStatus` remains unchanged. Call `POST /dubs/merge` after `status === "COMPLETE"` to rebuild the final video.
+</Note>
+
+### Typical sequence
+
+After editing segments or voice assignments, use this sequence:
+
+1. `POST /dubs/regenerateDub` — re-synthesize affected segments.
+2. Poll `GET /dubs/{dubId}` until `status === "COMPLETE"`.
+3. `POST /dubs/merge` — rebuild the audio mix and video encode.
+4. Poll `GET /dubs/{dubId}` until `mergeStatus === "COMPLETE"`.
+5. Download the output via `POST /media/getMediaPresignedURL`.

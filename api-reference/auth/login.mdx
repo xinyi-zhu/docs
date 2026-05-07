@@ -1,0 +1,103 @@
+---
+title: "POST /auth/login — authenticate and receive tokens"
+description: "Exchange your email and password for a JWT access token and refresh token. Pass the access token as a Bearer header on every subsequent request."
+---
+
+The login endpoint authenticates your credentials and returns a short-lived JWT access token plus a longer-lived refresh token. You must call this endpoint before making any other API request. Store both tokens — the access token for immediate use and the refresh token so you can mint new access tokens without re-entering your password.
+
+## Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/auth/login
+```
+
+## Request body
+
+<ParamField path="email" type="string" required>
+  The email address associated with your SpeechLab account.
+</ParamField>
+
+<ParamField path="password" type="string" required>
+  Your account password.
+</ParamField>
+
+## Response fields
+
+<ResponseField name="user" type="object">
+  Object containing the authenticated user's profile.
+
+  <Expandable title="properties">
+    <ResponseField name="user._id" type="string">
+      MongoDB ObjectId for the user document. Use this to reference the user in other API calls.
+    </ResponseField>
+
+    <ResponseField name="user.email" type="string">
+      The email address of the authenticated user.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="tokens" type="object">
+  Token bundle issued by Cognito.
+
+  <Expandable title="properties">
+    <ResponseField name="tokens.accessToken.jwtToken" type="string">
+      The bearer token to include in the `Authorization` header of every API request. Valid for approximately 1 hour.
+    </ResponseField>
+
+    <ResponseField name="tokens.refreshToken.token" type="string">
+      A long-lived token (approximately 30 days) that lets you obtain a new access token via `POST /auth/refresh-tokens` without re-entering your password.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "you@example.com",
+    "password": "yourpassword"
+  }'
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "user": {
+    "_id": "651dc9f3a4e2b300124abcde",
+    "email": "you@example.com"
+  },
+  "tokens": {
+    "accessToken": {
+      "jwtToken": "eyJraWQiOiJLTzRVMWZs..."
+    },
+    "idToken": {
+      "jwtToken": "eyJraWQiOiJLTzRVMWZs..."
+    },
+    "refreshToken": {
+      "token": "eyJjdHkiOiJKV1QiLCJlbmMi..."
+    }
+  }
+}
+```
+
+Store the value at `tokens.accessToken.jwtToken` and pass it as `Authorization: Bearer <jwtToken>` on all subsequent requests.
+
+<Note>
+**Token lifetimes**
+
+| Token | Lifetime | Purpose |
+| --- | --- | --- |
+| `accessToken.jwtToken` | ~1 hour | Authenticates every API request |
+| `idToken.jwtToken` | ~1 hour | Carries identity claims; not used for API auth |
+| `refreshToken.token` | ~30 days | Obtain a new access token via `POST /auth/refresh-tokens` |
+
+When your access token expires you will receive a `401` response. Call `POST /auth/refresh-tokens` with your refresh token to get a new token bundle without logging in again.
+</Note>

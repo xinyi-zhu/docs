@@ -1,0 +1,199 @@
+---
+title: "One-call dub: the fastest path to a finished video"
+description: "Upload a file, call one endpoint, and poll until the dub is done. The full ASR → MT → TTS → mix → encode pipeline runs automatically."
+---
+
+The one-call dub workflow is the fastest way to get a dubbed video. You upload your media file, call `POST /projects/createProjectAndDub`, and poll until the dub is complete. The entire pipeline — automatic speech recognition, machine translation, text-to-speech synthesis, audio mixing, and video encoding — runs on GPU workers without any manual steps.
+
+Use this workflow when you don't need humans to review the transcript or translation before synthesis runs. For human review, see [Transcribe, review, and dub](/workflows/transcribe-review-dub).
+
+<Steps>
+  <Step title="Initialize the upload">
+    For files under 100 MB, get a presigned URL with a single call. For larger files, use the multipart upload flow.
+
+    ```bash
+    # Files under 100 MB
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/presigned-url \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "my-video.mp4",
+        "contentType": "video/mp4"
+      }'
+    ```
+
+    ```json
+    {
+      "url": "https://s3.amazonaws.com/speechlab-uploads/...",
+      "fileKey": "1730abc123_my-video.mp4",
+      "fileUuid": "1730abc123"
+    }
+    ```
+
+    For files over 100 MB, initialize a multipart upload instead:
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/initialize-multipart-upload \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{ "name": "my-video.mp4" }'
+    ```
+
+    ```json
+    {
+      "fileUuid": "1730abc123",
+      "fileKey": "1730abc123_my-video.mp4",
+      "fileId": "s3-multipart-upload-id"
+    }
+    ```
+  </Step>
+
+  <Step title="PUT your file bytes">
+    Upload the raw file bytes directly to S3 using the presigned URL. The API never proxies file data.
+
+    ```bash
+    # Single-part upload (files under 100 MB)
+    curl -X PUT "https://s3.amazonaws.com/speechlab-uploads/..." \
+      -H "Content-Type: video/mp4" \
+      --data-binary @my-video.mp4
+    ```
+
+    For multipart uploads, request presigned URLs for each part, PUT each chunk (up to 100 MB per part), capture the `ETag` header from each response, then finalize:
+
+    ```bash
+    # Request presigned URLs for N parts
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/get-multipart-preSigned-urls \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "fileKey": "1730abc123_my-video.mp4",
+        "fileId": "s3-multipart-upload-id",
+        "parts": 3
+      }'
+    ```
+
+    ```bash
+    # Finalize after all parts are uploaded
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/finalize-multipart-upload \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "fileKey": "1730abc123_my-video.mp4",
+        "fileId": "s3-multipart-upload-id",
+        "parts": [
+          { "PartNumber": 1, "ETag": "\"etag-part-1\"" },
+          { "PartNumber": 2, "ETag": "\"etag-part-2\"" },
+          { "PartNumber": 3, "ETag": "\"etag-part-3\"" }
+        ]
+      }'
+    ```
+  </Step>
+
+  <Step title="Create the project and start dubbing">
+    Call `POST /projects/createProjectAndDub` with the S3 URI of your uploaded file. This single call kicks off the full pipeline: ASR → MT → TTS → mix → encode.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndDub \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "My Product Demo",
+        "sourceLanguage": "en",
+        "targetLanguage": "es",
+        "voiceMatchingMode": "source",
+        "mediaFileURI": "s3://speechlab-uploads/1730abc123_my-video.mp4"
+      }'
+    ```
+
+    ```json
+    {
+      "project": { "_id": "63a8e..." },
+      "content": { "_id": "63a8e..." }
+    }
+    ```
+
+    Store the `project._id` — you'll need it to poll for completion.
+
+    <Note>
+      `voiceMatchingMode: "source"` clones the original speaker's voice. Use `"native"` for a stock target-language TTS voice, or `"customized"` when you want different voices per speaker. All language codes follow BCP-47 (e.g. `es`, `es-mx`, `pt-br`, `zh-tw`).
+    </Note>
+  </Step>
+
+  <Step title="Poll for completion">
+    Poll `GET /projects/{projectId}` and check `translations[0].dubs[0].status`. The pipeline is complete when `status === "COMPLETE"`.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/projects/63a8e... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    Drill into the response to find the dub status:
+
+    ```json
+    {
+      "_id": "63a8e...",
+      "name": "My Product Demo",
+      "translations": [
+        {
+          "_id": "64b2f...",
+          "targetLanguage": "es",
+          "status": "COMPLETE",
+          "dubs": [
+            {
+              "_id": "64c3g...",
+              "status": "COMPLETE",
+              "mergeStatus": "COMPLETE",
+              "voiceMatchingMode": "source"
+            }
+          ]
+        }
+      ]
+    }
+    ```
+
+    Typical end-to-end times:
+
+    | Source duration | Approximate wall-clock |
+    |---|---|
+    | ≤ 1 min | ~2 min |
+    | 1–5 min | ~5 min |
+    | 5–30 min | 15–40 min |
+    | > 30 min | Scales linearly with duration |
+
+    <Tip>
+      Poll every 5–10 seconds for short videos. Back off to every 30 seconds for videos longer than 5 minutes. Stop polling and treat the job as failed if no progress after 1 hour.
+    </Tip>
+  </Step>
+
+  <Step title="Download the dubbed video">
+    When `dub.status === "COMPLETE"`, the `dub.medias` array contains S3 URIs for the output files. Use `POST /media/getMediaPresignedURL` with the media `_id` to get an HTTPS download URL valid for 1 hour.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/media/getMediaPresignedURL \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{ "mediaId": "64d4h..." }'
+    ```
+
+    ```json
+    {
+      "url": "https://s3.amazonaws.com/speechlab-outputs/target.mp4?X-Amz-Expires=3600&..."
+    }
+    ```
+
+    The `dub.medias` array typically includes both a dubbed video (mp4) and a dubbed audio track (mp3):
+
+    ```json
+    {
+      "medias": [
+        { "category": "video", "uri": "s3://.../target.mp4", "format": "mp4" },
+        { "category": "audio", "uri": "s3://.../target.mp3", "format": "mp3" }
+      ]
+    }
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  The dub pipeline has two separate status fields: `status` (TTS synthesis) and `mergeStatus` (audio mix + video encode). Both must be `"COMPLETE"` before the final video is ready. `status === "COMPLETE"` alone does not mean the video file is available.
+</Warning>

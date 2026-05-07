@@ -1,0 +1,66 @@
+---
+title: "GET /projects — list all your dubbing projects by page"
+description: "Retrieve a paginated list of all dubbing projects owned by or shared with the authenticated user, including status and metadata for each project."
+---
+
+This endpoint returns all projects associated with the authenticated user's account. Each item in the response includes the project's current pipeline status and key metadata, so you can quickly scan for projects that have completed dubbing or need attention. The response is paginated — use the returned metadata to page through large project lists.
+
+## Endpoint
+
+```
+GET https://translate-api.speechlab.ai/v1/projects
+```
+
+## Authorization
+
+All requests to `/projects` require a valid bearer token in the `Authorization` header.
+
+```
+Authorization: Bearer <accessToken.jwtToken>
+```
+
+Obtain a token from `POST /auth/login`. A missing or expired token returns `401`.
+
+## Example
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/projects \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "results": [
+    {
+      "_id": "63a8e1f2c4d5b60013ab1234",
+      "name": "My Product Demo",
+      "status": "COMPLETE",
+      "sourceLanguage": "en",
+      "createdAt": "2024-01-15T10:23:00.000Z",
+      "updatedAt": "2024-01-15T10:45:00.000Z"
+    },
+    {
+      "_id": "63a8e1f2c4d5b60013ab5678",
+      "name": "Onboarding Video — ES",
+      "status": "GENERATING",
+      "sourceLanguage": "en",
+      "createdAt": "2024-01-16T08:00:00.000Z",
+      "updatedAt": "2024-01-16T08:12:00.000Z"
+    }
+  ],
+  "page": 1,
+  "limit": 20,
+  "totalPages": 1,
+  "totalResults": 2
+}
+```
+
+<Note>
+The top-level `status` field on each project is an aggregate of the pipeline state. For the precise dub status of a specific translation, fetch the individual project with `GET /projects/{projectId}` and inspect `translations[0].dubs[0].status`.
+</Note>

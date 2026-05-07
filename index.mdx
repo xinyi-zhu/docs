@@ -1,0 +1,58 @@
+---
+title: "SpeechLab AI Dubbing API: AI-Powered Video Dubbing"
+description: "Transcribe, translate, and synthesize video or audio into 50+ languages with voice cloning and optional human review — all through a single REST API."
+---
+
+The SpeechLab AI Dubbing API lets you upload a video or audio file and receive a fully dubbed version in your target language, with the original speaker's voice cloned or a stock TTS voice applied. The pipeline runs ASR → machine translation → synthesis asynchronously on GPU workers, so you poll for completion or receive a webhook when done.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Upload a file and get a dubbed video in 5 minutes with a single API call.
+  </Card>
+  <Card title="Authentication" icon="key" href="/authentication">
+    Get your access token and start making authenticated API requests.
+  </Card>
+  <Card title="Core Concepts" icon="book-open" href="/concepts/data-model">
+    Understand projects, transcriptions, translations, dubs, and the data model.
+  </Card>
+  <Card title="API Reference" icon="code" href="/api-reference/projects/create-and-dub">
+    Explore every endpoint with request and response examples.
+  </Card>
+</CardGroup>
+
+## Choose your workflow
+
+SpeechLab supports five workflows depending on how much control you need:
+
+<CardGroup cols={2}>
+  <Card title="One-Call Dub" icon="bolt" href="/workflows/one-call-dub">
+    Submit one request and get a finished dub — no intermediate steps required.
+  </Card>
+  <Card title="Transcribe → Review → Dub" icon="magnifying-glass" href="/workflows/transcribe-review-dub">
+    Let humans review the transcript and translation before synthesis runs.
+  </Card>
+  <Card title="Edit and Re-merge" icon="pen-to-square" href="/workflows/edit-and-remerge">
+    Change segments in a finished dub and regenerate only what changed.
+  </Card>
+  <Card title="Voice Customization" icon="microphone" href="/workflows/voice-customization">
+    Assign different voices to different speakers for full per-speaker control.
+  </Card>
+</CardGroup>
+
+## Get started in 3 steps
+
+<Steps>
+  <Step title="Authenticate">
+    Call `POST /auth/login` with your email and password to receive a JWT access token. Pass it as `Authorization: Bearer <token>` on every subsequent request.
+  </Step>
+  <Step title="Upload your media">
+    Use `POST /uploads/presigned-url` (files under 100 MB) or the multipart upload flow for larger files. You can also import directly from a YouTube URL.
+  </Step>
+  <Step title="Create a project and dub">
+    Call `POST /projects/createProjectAndDub` with your source language, target language, and the uploaded file URI. Poll `GET /projects/{projectId}` until `dub.status === "COMPLETE"`, then download the dubbed video.
+  </Step>
+</Steps>
+
+<Note>
+  The production base URL is `https://translate-api.speechlab.ai/v1`. A development (staging) environment is available at `https://api-translate-dev.speechlab.ai/v1` for testing — data may be reset periodically.
+</Note>

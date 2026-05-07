@@ -1,0 +1,106 @@
+---
+title: "POST /translations — start a new translation task"
+description: "Trigger machine translation for a project into one or more target languages. Poll GET /translations/{id} until COMPLETE before you create a dub."
+---
+
+Use `POST /translations` to run machine translation (MT) on a project's source transcript for a single target language. The job runs asynchronously on SpeechLab's backend workers — the response returns immediately with the new translation document, and you poll `GET /translations/{translationId}` until `status === "COMPLETE"`. To kick off multiple languages at once, use `POST /translations/multiple`.
+
+<Warning>
+  The translation must reach `COMPLETE` status before you can create a dub. Calling `POST /dubs` on an in-progress translation returns a 400 error: `"Translation must have status COMPLETE before a dub can be created"`.
+</Warning>
+
+## POST /translations
+
+`POST https://translate-api.speechlab.ai/v1/translations`
+
+### Request body
+
+<ParamField body="projectId" type="string" required>
+  The ID of the project to translate. The project must already have a completed transcription.
+</ParamField>
+
+<ParamField body="targetLanguage" type="string" required>
+  BCP-47 language code for the target language (for example, `"es"`, `"es-mx"`, `"pt-br"`, `"zh"`, `"zh-tw"`, `"nl-nl"`). Use `GET /languages` to enumerate all supported variants.
+</ParamField>
+
+<ParamField body="voiceMatchingMode" type="string">
+  Controls the synthesis strategy for the dub that will be created from this translation. Accepted values:
+
+  - `"source"` — clone each speaker's voice from the source audio.
+  - `"native"` — use a stock target-language TTS voice.
+  - `"customized"` — apply per-speaker voice config defined in `customizedVoiceMatchingSpeakers` on the translation document.
+
+  Defaults to `"source"` when omitted. All modes are stored internally as `customized`; this field sets the initial per-speaker defaults.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash Single language
+curl -X POST https://translate-api.speechlab.ai/v1/translations \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "projectId": "63a8e1f2c4b5d6e7f8a9b0c1",
+    "targetLanguage": "es",
+    "voiceMatchingMode": "source"
+  }'
+```
+
+</CodeGroup>
+
+The response returns the newly created translation document:
+
+```json
+{
+  "_id": "64c2a3f1b7e8d9f0a1b2c3d4",
+  "projectId": "63a8e1f2c4b5d6e7f8a9b0c1",
+  "targetLanguage": "es",
+  "status": "SUBMITTED",
+  "inSyncWithLatestTranscript": true,
+  "segments": []
+}
+```
+
+Poll `GET /translations/64c2a3f1b7e8d9f0a1b2c3d4` every 5–10 seconds until `status === "COMPLETE"`.
+
+---
+
+## POST /translations/multiple
+
+`POST https://translate-api.speechlab.ai/v1/translations/multiple`
+
+Use this endpoint to queue translations into several target languages in a single request. Each language gets its own translation document and runs concurrently.
+
+### Request body
+
+<ParamField body="projectId" type="string" required>
+  The ID of the project to translate.
+</ParamField>
+
+<ParamField body="targetLanguages" type="string[]" required>
+  Array of BCP-47 language codes. For example: `["es", "fr", "de", "ja"]`. Each entry creates a separate translation task.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash Batch — multiple languages
+curl -X POST https://translate-api.speechlab.ai/v1/translations/multiple \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "projectId": "63a8e1f2c4b5d6e7f8a9b0c1",
+    "targetLanguages": ["es", "fr", "de"]
+  }'
+```
+
+</CodeGroup>
+
+The response returns an array of translation documents, one per language. Poll each translation's `GET /translations/{translationId}` independently.
+
+<Note>
+  Translations for different languages run in parallel but each completes at its own pace. You must wait for each individual translation to reach `COMPLETE` before creating its corresponding dub.
+</Note>

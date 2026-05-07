@@ -1,0 +1,111 @@
+---
+title: "Upload small media files using an S3 presigned URL"
+description: "Get a one-time S3 presigned URL, PUT your file bytes directly to S3, then reference the returned fileKey when creating a dubbing project."
+---
+
+For files under 100 MB, a single presigned URL is the fastest path to getting media into SpeechLab. You call the API once to obtain a short-lived upload URL, PUT the raw file bytes straight to S3 — the API never proxies your file — and then pass the returned `fileKey` to any project-creation endpoint. For files 100 MB or larger, use the [multipart upload flow](/api-reference/uploads/multipart) instead.
+
+## Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/uploads/presigned-url
+```
+
+## Request body
+
+<ParamField body="name" type="string" required>
+  The original filename, including extension (e.g. `"my-video.mp4"`). Used to construct the S3 object key and to identify the file in the SpeechLab dashboard.
+</ParamField>
+
+<ParamField body="contentType" type="string" required>
+  The MIME type of the file you are uploading (e.g. `"video/mp4"`, `"audio/mpeg"`). This value is forwarded to S3 and must match the `Content-Type` header you send on the subsequent PUT request.
+</ParamField>
+
+## Response fields
+
+<ResponseField name="url" type="string">
+  A time-limited S3 presigned URL. PUT your raw file bytes to this URL. The URL is valid for a short window — complete the upload immediately after receiving it.
+</ResponseField>
+
+<ResponseField name="fileKey" type="string">
+  The S3 object key for the uploaded file (e.g. `"1730924800000_my-video.mp4"`). Pass this value as `mediaFileURI` when creating a project.
+</ResponseField>
+
+<ResponseField name="fileUuid" type="string">
+  A stable identifier that becomes the S3 key prefix for all artifacts derived from this upload (transcripts, dub audio, output video). Store it if you need to correlate source files with their downstream outputs.
+</ResponseField>
+
+## Full upload flow
+
+<Steps>
+  <Step title="Get a presigned URL">
+    Call `POST /uploads/presigned-url` with the file name and content type to receive a presigned `url`, a `fileKey`, and a `fileUuid`.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/presigned-url \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "product-demo.mp4",
+        "contentType": "video/mp4"
+      }'
+    ```
+
+    </CodeGroup>
+
+    ```json
+    {
+      "url": "https://speechlab-uploads.s3.amazonaws.com/1730924800000_product-demo.mp4?X-Amz-Algorithm=...",
+      "fileKey": "1730924800000_product-demo.mp4",
+      "fileUuid": "1730924800000"
+    }
+    ```
+  </Step>
+
+  <Step title="PUT the file bytes to S3">
+    Upload the raw file bytes directly to the `url` returned in step 1. Set `Content-Type` to the same MIME type you specified in the request body. The API is not involved in this transfer.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl -X PUT "https://speechlab-uploads.s3.amazonaws.com/1730924800000_product-demo.mp4?X-Amz-Algorithm=..." \
+      -H "Content-Type: video/mp4" \
+      --data-binary @product-demo.mp4
+    ```
+
+    </CodeGroup>
+
+    A `200 OK` with an empty body confirms the upload succeeded.
+  </Step>
+
+  <Step title="Create a project with the fileKey">
+    Pass the `fileKey` as the `mediaFileURI` field when calling `POST /projects/createProjectAndDub` or `POST /projects/createProjectAndTranscribe`.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndDub \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Product Demo — Spanish",
+        "sourceLanguage": "en",
+        "targetLanguage": "es",
+        "voiceMatchingMode": "source",
+        "mediaFileURI": "s3://speechlab-uploads/1730924800000_product-demo.mp4"
+      }'
+    ```
+
+    </CodeGroup>
+  </Step>
+</Steps>
+
+<Note>
+  The `fileUuid` is the stable S3 key prefix for all artifacts derived from your upload — transcription JSON, per-segment audio clips, and final output files all share this prefix. If you are building a file-tracking system, store `fileUuid` alongside your own record IDs.
+</Note>
+
+<Note>
+  Use this endpoint for files **under 100 MB**. For larger files, use the [multipart upload flow](/api-reference/uploads/multipart), which splits the file into independently uploaded parts and can resume if a part fails.
+</Note>

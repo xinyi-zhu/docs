@@ -1,0 +1,125 @@
+---
+title: "POST /projects/createProjectAndDub — start a dub"
+description: "Create a project and immediately launch the full dubbing pipeline: ASR, machine translation, TTS synthesis, audio mixing, and video encoding in one call."
+---
+
+This is the fastest path to a finished dub. A single call creates the project document, attaches your uploaded media, and immediately enqueues the complete pipeline: speech recognition (ASR) → machine translation (MT) → text-to-speech synthesis (TTS) → audio mix → video encode. You then poll `GET /projects/{projectId}` until `translations[0].dubs[0].status === "COMPLETE"`. Use this endpoint when you do not need human review of the transcript or translation before synthesis runs.
+
+## Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/projects/createProjectAndDub
+```
+
+## Request body
+
+<ParamField path="name" type="string" required>
+  A human-readable label for the project. Shown in the SpeechLab dashboard and returned in list responses.
+</ParamField>
+
+<ParamField path="sourceLanguage" type="string" required>
+  BCP-47 language code for the source audio (e.g. `"en"`, `"es"`, `"pt-br"`). Use `GET /v1/languages` to enumerate all supported codes.
+</ParamField>
+
+<ParamField path="targetLanguage" type="string" required>
+  BCP-47 language code for the dubbed output (e.g. `"es"`, `"fr"`, `"zh"`).
+</ParamField>
+
+<ParamField path="voiceMatchingMode" type="string" required>
+  Controls how voices are synthesized. One of:
+
+  - `"source"` — clones the source speaker's voice for a natural dubbed feel.
+  - `"native"` — uses a stock target-language TTS voice; clean and neutral.
+  - `"customized"` — applies per-speaker configuration supplied in `customizedVoiceMatchingSpeakers`.
+</ParamField>
+
+<ParamField path="mediaFileURI" type="string" required>
+  The S3 URI of your uploaded media file (e.g. `"s3://speechlab-uploads/1730abc_my-video.mp4"`). Obtain this after completing the upload flow via `POST /uploads/initialize-multipart-upload` or `POST /uploads/presigned-url`.
+</ParamField>
+
+<ParamField path="isAudioBook" type="boolean">
+  Set to `true` to switch the dub pipeline to audiobook mode, which optimizes pacing and synthesis for spoken-word content without background audio.
+</ParamField>
+
+<ParamField path="customizedVoiceMatchingSpeakers" type="array">
+  Required when `voiceMatchingMode` is `"customized"`. An array of per-speaker voice configurations. Each entry specifies the speaker label (as it will appear in the diarization output), a voice mode, and optionally a specific voice ID.
+
+  ```json
+  [
+    { "speaker": "Speaker 1", "voiceMatchingMode": "source" },
+    { "speaker": "Speaker 2", "voiceMatchingMode": "native", "voiceId": "elevenlabs-abc123", "voiceName": "Rachel" }
+  ]
+  ```
+
+  Speaker labels are case-sensitive — use the exact strings from your transcript segments.
+</ParamField>
+
+## Response fields
+
+<ResponseField name="project" type="object">
+  <Expandable title="properties">
+    <ResponseField name="project._id" type="string">
+      MongoDB ObjectId for the newly created project. Use this with `GET /projects/{projectId}` to poll for completion.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="content" type="object">
+  <Expandable title="properties">
+    <ResponseField name="content._id" type="string">
+      MongoDB ObjectId for the content document that holds the source media metadata.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndDub \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "My Product Demo",
+    "sourceLanguage": "en",
+    "targetLanguage": "es",
+    "voiceMatchingMode": "source",
+    "mediaFileURI": "s3://speechlab-uploads-dev/1730abc123_my-video.mp4"
+  }'
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "project": {
+    "_id": "63a8e1f2c4d5b60013ab1234"
+  },
+  "content": {
+    "_id": "63a8e2aac4d5b60013ab9999"
+  }
+}
+```
+
+Store `project._id` and begin polling `GET /projects/63a8e1f2c4d5b60013ab1234` for status updates.
+
+<Note>
+**Pipeline stages**
+
+Once this call returns, the following stages run asynchronously in sequence:
+
+1. **ASR** — speech-to-text transcription with speaker diarization
+2. **MT** — machine translation to the target language
+3. **TTS** — per-speaker voice synthesis
+4. **Mix** — vocals track merged with the separated background audio
+5. **Encode** — final mp4/mp3 output
+
+Typical wall-clock time ranges from ~2 minutes for clips under 1 minute, up to 15–40 minutes for 5–30 minute videos.
+</Note>
+
+<Warning>
+Voice cloning with `"source"` mode requires at least 10 seconds of clean, isolated speech per speaker. If your source audio has overlapping speakers or significant background noise, clone quality will degrade — use `"native"` mode for those speakers instead.
+</Warning>

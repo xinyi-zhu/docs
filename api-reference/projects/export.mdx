@@ -1,0 +1,134 @@
+---
+title: "Export a dubbed project or batch collection to download"
+description: "Generate a presigned download URL for a single project's dubbed output or a zip archive of all dubs in a collection. Run a credit pre-flight check first."
+---
+
+The export endpoints package your completed dubbed media and return a presigned HTTPS URL you can download directly or share. You can export a single project or an entire collection of projects as a zip archive. Before triggering a paid export, use the credit pre-flight check to confirm the account has sufficient credits, or verify that the organization is on invoice billing.
+
+---
+
+## Credit pre-flight check
+
+Before exporting, verify the account has enough credits to cover the export.
+
+### Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/dubs/check-export-billing
+```
+
+This endpoint validates that the account's credit balance meets the export cost. If the account is on `billingType: "Invoice"`, the check passes automatically. A `400` response with the message `Project owner does not have enough credits for this export. Available: X, Required: Y` means you need to top up credits before proceeding.
+
+---
+
+## Export a single project
+
+Packages the dubbed output files for one project and returns a presigned download URL.
+
+### Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/projects/exportProject/{projectId}
+```
+
+### Path parameters
+
+<ParamField path="projectId" type="string" required>
+  The MongoDB ObjectId of the project to export.
+</ParamField>
+
+### Request body
+
+<ParamField path="targetLanguage" type="string">
+  BCP-47 code of the translation to export (e.g. `"es"`). If omitted, all available translations are included.
+</ParamField>
+
+<ParamField path="format" type="string">
+  Output format for the exported files. Accepted values depend on what was produced during dubbing (e.g. `"mp4"`, `"mp3"`).
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/projects/exportProject/63a8e1f2c4d5b60013ab1234 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "targetLanguage": "es",
+    "format": "mp4"
+  }'
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "downloadUrl": "https://speechlab-exports.s3.amazonaws.com/exports/63a8e.../dubbed-es.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=3600&..."
+}
+```
+
+The `downloadUrl` is a presigned S3 URL valid for 1 hour. Download the file within that window.
+
+---
+
+## Export a collection
+
+Packages all dubs across every project in a collection into a single zip archive and returns a presigned download URL.
+
+### Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/projects/exportCollection/{collectionId}
+```
+
+### Path parameters
+
+<ParamField path="collectionId" type="string" required>
+  The MongoDB ObjectId of the collection. Create a collection with `POST /v1/collections` and assign projects to it via `PATCH /v1/projects/{id}` (set `collectionRef`).
+</ParamField>
+
+### Request body
+
+<ParamField path="targetLanguage" type="string">
+  BCP-47 code of the translations to include in the zip. If omitted, all available translations across all projects are packaged.
+</ParamField>
+
+<ParamField path="format" type="string">
+  Preferred output format (e.g. `"mp4"`, `"mp3"`).
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/projects/exportCollection/64c9f3a1d5e6b70014ef8765 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "targetLanguage": "es",
+    "format": "mp4"
+  }'
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "downloadUrl": "https://speechlab-exports.s3.amazonaws.com/exports/64c9f.../collection-es.zip?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=3600&..."
+}
+```
+
+<Note>
+Collection export jobs are asynchronous for large collections. If the `downloadUrl` is not present immediately, poll `GET /v1/collections/{collectionId}` until the `downloadUrl` field is populated.
+</Note>
+
+<Warning>
+Presigned download URLs expire after 1 hour. If you need to share the file beyond that window, re-call the export endpoint to generate a fresh URL rather than storing and redistributing the original link.
+</Warning>

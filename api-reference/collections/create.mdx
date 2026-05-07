@@ -1,0 +1,122 @@
+---
+title: "POST /collections — organize projects into a group"
+description: "Create a named collection, retrieve its hierarchy, and assign projects to it via PATCH /projects so you can export all dubs in a single batch operation."
+---
+
+A collection is a named container that groups multiple projects together. The primary use case is batch export — once you assign projects to a collection, a single export call packages all their dub outputs into a zip file. Collections support nesting through a parent reference, allowing you to model folder hierarchies. You create a collection, then link projects to it by setting the `collectionRef` field on each project via `PATCH /projects/{projectId}`.
+
+## Create a collection
+
+```
+POST https://translate-api.speechlab.ai/v1/collections
+```
+
+### Request body
+
+<ParamField body="name" type="string" required>
+  A human-readable label for the collection (e.g. `"Q1 2025 Campaign Dubs"`).
+</ParamField>
+
+<ParamField body="parentId" type="string">
+  The `_id` of a parent collection, if you want to nest this collection inside another. Omit to create a top-level collection.
+</ParamField>
+
+### Response fields
+
+<ResponseField name="_id" type="string">
+  MongoDB ObjectId for the collection. Use this as the `collectionId` in subsequent calls.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The label you provided.
+</ResponseField>
+
+<ResponseField name="parentId" type="string">
+  The parent collection's `_id`, if set.
+</ResponseField>
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/collections \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Q1 2025 Campaign Dubs"
+  }'
+```
+
+</CodeGroup>
+
+```json
+{
+  "_id": "65b4e7f2c3d8a100129cdefg",
+  "name": "Q1 2025 Campaign Dubs",
+  "parentId": null,
+  "createdAt": "2025-01-10T09:00:00.000Z"
+}
+```
+
+## Get a collection
+
+```
+GET https://translate-api.speechlab.ai/v1/collections/{collectionId}
+```
+
+Returns the collection document with its full parent hierarchy populated. Use this to confirm which projects belong to a collection or to check export status after triggering an export job.
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/collections/65b4e7f2c3d8a100129cdefg \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+```json
+{
+  "_id": "65b4e7f2c3d8a100129cdefg",
+  "name": "Q1 2025 Campaign Dubs",
+  "parentId": null,
+  "downloadUrl": null,
+  "projects": [
+    { "_id": "63a8e1f2b4c7d300128abcde", "name": "Product Demo — Spanish" },
+    { "_id": "63a8e1f2b4c7d300128abcdf", "name": "Product Demo — French" }
+  ]
+}
+```
+
+## Assign projects to a collection
+
+Use `PATCH /projects/{projectId}` to set the `collectionRef` field on each project you want to include. Repeat for every project that belongs to the collection.
+
+<CodeGroup>
+
+```bash cURL — assign first project
+curl -X PATCH https://translate-api.speechlab.ai/v1/projects/63a8e1f2b4c7d300128abcde \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "collectionRef": "65b4e7f2c3d8a100129cdefg"
+  }'
+```
+
+```bash cURL — assign second project
+curl -X PATCH https://translate-api.speechlab.ai/v1/projects/63a8e1f2b4c7d300128abcdf \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "collectionRef": "65b4e7f2c3d8a100129cdefg"
+  }'
+```
+
+</CodeGroup>
+
+## Collection hierarchy
+
+Collections can be nested to any depth using the `parentId` field. A child collection inherits the export scope of its parent — when you export a parent collection, the export includes the projects of all descendant collections. You can inspect the full hierarchy for any collection via `GET /collections`, which returns all collections with their parent references populated.
+
+<Note>
+  A project can belong to only one collection at a time. Setting a new `collectionRef` on a project replaces its previous collection assignment. To remove a project from a collection entirely, PATCH `collectionRef` to `null`.
+</Note>

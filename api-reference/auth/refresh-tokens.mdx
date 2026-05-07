@@ -1,0 +1,78 @@
+---
+title: "POST /auth/refresh-tokens — renew your access token"
+description: "Exchange a valid refresh token for a new access token bundle without re-entering your password. Always store all tokens returned in the response."
+---
+
+Access tokens issued at login expire after approximately one hour. Rather than prompting the user to log in again, you can call this endpoint with the refresh token to receive a fresh token bundle silently. The refresh token may be rotated — meaning the response can include a new refresh token — so you must always overwrite your stored tokens with the complete response payload.
+
+## Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/auth/refresh-tokens
+```
+
+## Request body
+
+<ParamField path="refreshToken" type="string" required>
+  The refresh token obtained from a previous `POST /auth/login` or `POST /auth/refresh-tokens` call. Found at `tokens.refreshToken.token` in the login response.
+</ParamField>
+
+## Response fields
+
+<ResponseField name="tokens" type="object">
+  A new token bundle. The structure mirrors the login response.
+
+  <Expandable title="properties">
+    <ResponseField name="tokens.accessToken.jwtToken" type="string">
+      A new bearer token valid for approximately 1 hour.
+    </ResponseField>
+
+    <ResponseField name="tokens.idToken.jwtToken" type="string">
+      A new identity token carrying Cognito claims.
+    </ResponseField>
+
+    <ResponseField name="tokens.refreshToken.token" type="string">
+      A potentially rotated refresh token. Always persist this value — the previous refresh token may be invalidated.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/auth/refresh-tokens \
+  -H "Content-Type: application/json" \
+  -d '{
+    "refreshToken": "eyJjdHkiOiJKV1QiLCJlbmMiOiJBMjU2R0NNIiwiYWxnIjoiUlNBLU9BRVAifQ..."
+  }'
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "tokens": {
+    "accessToken": {
+      "jwtToken": "eyJraWQiOiJuZXdrZXkiLCJhbGciOiJSUzI1NiJ9..."
+    },
+    "idToken": {
+      "jwtToken": "eyJraWQiOiJuZXdrZXkiLCJhbGciOiJSUzI1NiJ9..."
+    },
+    "refreshToken": {
+      "token": "eyJjdHkiOiJKV1QiLCJlbmMiOiJBMjU2R0NNIiwiYWxnIjoiUlNBLU9BRVAifQ..."
+    }
+  }
+}
+```
+
+<Warning>
+**Always store both tokens from the response.** The refresh token may rotate on each use. If you discard the new refresh token and continue using the old one, the next refresh call will fail with a `401`. Replace your entire stored token bundle with every response you receive from this endpoint.
+</Warning>
+
+<Note>
+If the refresh token itself has expired (after approximately 30 days of inactivity), this call will return a `401`. In that case you must call `POST /auth/login` again with your email and password to obtain a fresh token bundle.
+</Note>

@@ -1,0 +1,246 @@
+---
+title: "Upload media files to SpeechLab for AI dubbing jobs"
+description: "Upload video and audio to SpeechLab via S3 presigned URLs — single-request for small files, multipart for large files, or import directly from YouTube."
+---
+
+SpeechLab never proxies your file bytes through the API. Instead, the API issues presigned S3 URLs and your client PUTs the bytes directly to S3. This keeps uploads fast regardless of file size and removes the API from your upload bandwidth path. Once the upload is complete, you reference the file in project creation using the `fileKey` returned during the upload flow.
+
+## The `fileUuid` and `fileKey`
+
+Every upload flow returns two identifiers:
+
+- **`fileUuid`** — a stable S3 key prefix tied to that content item. All derived artifacts (converted media, compressed versions, segment audio) are stored under this prefix. Store it if you need to correlate uploads to downstream content records.
+- **`fileKey`** — the full S3 object key for the uploaded file (e.g. `1730123456789_my-video.mp4`). This is what you pass to `createProjectAndDub` as the `mediaFileURI`.
+
+When referencing an uploaded file in a project creation call, format the URI as:
+
+```
+s3://speechlab-uploads-dev/{fileKey}
+```
+
+For example: `s3://speechlab-uploads-dev/1730123456789_my-video.mp4`
+
+## Small files (under 100 MB)
+
+For files under 100 MB, use the single-request presigned URL flow: request a URL, PUT your bytes, then create your project.
+
+<Steps>
+  <Step title="Request a presigned URL">
+    Call `POST /uploads/presigned-url` with your file name and MIME type. The API returns a presigned S3 PUT URL, a `fileKey`, and a `fileUuid`.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/presigned-url \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "product-demo.mp4",
+        "contentType": "video/mp4"
+      }'
+    ```
+
+    ```json
+    {
+      "url": "https://speechlab-uploads-dev.s3.amazonaws.com/1730123456789_product-demo.mp4?X-Amz-Algorithm=...",
+      "fileKey": "1730123456789_product-demo.mp4",
+      "fileUuid": "1730123456789"
+    }
+    ```
+  </Step>
+
+  <Step title="PUT your file bytes to S3">
+    Upload the raw file bytes directly to the presigned URL. Set `Content-Type` to match what you sent in step 1. No `Authorization` header — the presigned URL already carries credentials.
+
+    ```bash
+    curl -X PUT "https://speechlab-uploads-dev.s3.amazonaws.com/1730123456789_product-demo.mp4?X-Amz-Algorithm=..." \
+      -H "Content-Type: video/mp4" \
+      --data-binary @product-demo.mp4
+    ```
+
+    A `200 OK` with an empty body means the upload succeeded.
+  </Step>
+
+  <Step title="Use the fileKey in project creation">
+    Pass the `fileKey` as the `mediaFileURI` when creating your project:
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndDub \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Product Demo — Spanish",
+        "sourceLanguage": "en",
+        "targetLanguage": "es",
+        "voiceMatchingMode": "source",
+        "mediaFileURI": "s3://speechlab-uploads-dev/1730123456789_product-demo.mp4"
+      }'
+    ```
+  </Step>
+</Steps>
+
+## Large files (multipart upload)
+
+For files 100 MB and larger, use the multipart upload flow. S3 multipart lets you split the file into parts (up to 100 MB each), upload them in parallel, and finalize the upload when all parts are done.
+
+<Steps>
+  <Step title="Initialize the upload">
+    Call `POST /uploads/initialize-multipart-upload` with the file name. The API creates a multipart upload session in S3 and returns the IDs you need for subsequent steps.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/initialize-multipart-upload \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{ "name": "conference-keynote.mp4" }'
+    ```
+
+    ```json
+    {
+      "fileUuid": "1730987654321",
+      "fileKey": "1730987654321_conference-keynote.mp4",
+      "fileId": "VXBsb2FkSWQ..."
+    }
+    ```
+
+    Save all three values. `fileId` is the S3 multipart upload ID — you need it in every subsequent call.
+  </Step>
+
+  <Step title="Request presigned URLs for each part">
+    Call `POST /uploads/get-multipart-preSigned-urls` to get one presigned URL per part. Divide your file size by your chosen part size (up to 100 MB each) to determine the number of parts. In this example, a 450 MB file is split into 5 parts of 90 MB each.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/get-multipart-preSigned-urls \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "fileKey": "1730987654321_conference-keynote.mp4",
+        "fileId": "VXBsb2FkSWQ...",
+        "parts": 5
+      }'
+    ```
+
+    ```json
+    {
+      "presignedUrls": [
+        { "PartNumber": 1, "signedUrl": "https://s3.amazonaws.com/...?partNumber=1&..." },
+        { "PartNumber": 2, "signedUrl": "https://s3.amazonaws.com/...?partNumber=2&..." },
+        { "PartNumber": 3, "signedUrl": "https://s3.amazonaws.com/...?partNumber=3&..." },
+        { "PartNumber": 4, "signedUrl": "https://s3.amazonaws.com/...?partNumber=4&..." },
+        { "PartNumber": 5, "signedUrl": "https://s3.amazonaws.com/...?partNumber=5&..." }
+      ]
+    }
+    ```
+  </Step>
+
+  <Step title="PUT each part and capture the ETag">
+    Upload each file chunk to its corresponding presigned URL. **You must capture the `ETag` response header from each PUT** — you need it to finalize the upload.
+
+    ```bash
+    # Part 1 — first 90 MB of the file
+    curl -X PUT "https://s3.amazonaws.com/...?partNumber=1&..." \
+      --data-binary @<(dd if=conference-keynote.mp4 bs=94371840 count=1 skip=0 2>/dev/null) \
+      -D - \
+      | grep -i ETag
+    # ETag: "a1b2c3d4e5f6..."
+
+    # Part 2 — next 90 MB
+    curl -X PUT "https://s3.amazonaws.com/...?partNumber=2&..." \
+      --data-binary @<(dd if=conference-keynote.mp4 bs=94371840 count=1 skip=1 2>/dev/null) \
+      -D - \
+      | grep -i ETag
+    # ETag: "b2c3d4e5f6a1..."
+    ```
+
+    <Note>
+      Upload parts in parallel to maximize throughput. The parts are assembled in `PartNumber` order regardless of upload order, so parallel uploads are safe.
+    </Note>
+  </Step>
+
+  <Step title="Finalize the multipart upload">
+    Once all parts are uploaded, call `POST /uploads/finalize-multipart-upload` with the complete list of part numbers and their ETags. S3 assembles the parts into the final object.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/finalize-multipart-upload \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "fileKey": "1730987654321_conference-keynote.mp4",
+        "fileId": "VXBsb2FkSWQ...",
+        "parts": [
+          { "PartNumber": 1, "ETag": "a1b2c3d4e5f6..." },
+          { "PartNumber": 2, "ETag": "b2c3d4e5f6a1..." },
+          { "PartNumber": 3, "ETag": "c3d4e5f6a1b2..." },
+          { "PartNumber": 4, "ETag": "d4e5f6a1b2c3..." },
+          { "PartNumber": 5, "ETag": "e5f6a1b2c3d4..." }
+        ]
+      }'
+    ```
+
+    A `200 OK` response means S3 has assembled the file. You can now reference it in `createProjectAndDub` using `s3://speechlab-uploads-dev/1730987654321_conference-keynote.mp4`.
+  </Step>
+</Steps>
+
+<Warning>
+  Do not call `POST /uploads/finalize-multipart-upload` until all part PUTs have returned `200 OK`. If any part upload fails, re-upload that part using the same presigned URL before finalizing.
+</Warning>
+
+## YouTube import
+
+If your source media is already on YouTube, you can import it directly without uploading a file. The import runs asynchronously — you poll for completion before using the file.
+
+<Steps>
+  <Step title="Validate the YouTube URL">
+    Confirm the URL is a valid, accessible YouTube link before starting the import.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/validate-youtube-url \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{ "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }'
+    ```
+
+    ```json
+    { "valid": true, "title": "Example Video Title", "duration": 212 }
+    ```
+  </Step>
+
+  <Step title="Start the import">
+    Kick off the async download. The response contains an `importId` you use to check progress.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/uploads/import-youtube \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{ "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }'
+    ```
+
+    ```json
+    {
+      "importId": "yt_1730123456789",
+      "status": "SUBMITTED"
+    }
+    ```
+  </Step>
+
+  <Step title="Poll import status until complete">
+    Check status using the `importId`. When `status` is `COMPLETE`, the `fileKey` is ready to use.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/uploads/youtube-import-status/yt_1730123456789 \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "importId": "yt_1730123456789",
+      "status": "COMPLETE",
+      "fileKey": "1730123456789_example-video-title.mp4",
+      "fileUuid": "1730123456789"
+    }
+    ```
+
+    Use the returned `fileKey` to reference the file in `createProjectAndDub`, the same way as a direct upload.
+  </Step>
+</Steps>
+
+<Tip>
+  YouTube import duration depends on the video length and current worker load. Poll every 10–30 seconds. Most imports complete within a few minutes for videos under 30 minutes.
+</Tip>

@@ -1,0 +1,151 @@
+---
+title: "PATCH /translations/{translationId} — update translation"
+description: "Update translation metadata such as per-speaker voice assignments, or bulk-edit translated segment text before triggering re-synthesis."
+---
+
+You can modify a translation in two ways: update its metadata (such as per-speaker voice assignments) with `PATCH /translations/{translationId}`, or replace the text of one or more segments in bulk with `POST /translations/{translationId}/segments`. Both operations are typically followed by `POST /dubs/regenerateDub` to re-synthesize the affected audio.
+
+---
+
+## PATCH /translations/{translationId}
+
+`PATCH https://translate-api.speechlab.ai/v1/translations/{translationId}`
+
+Use this endpoint to update translation-level metadata. The most common use is reassigning voices per speaker via `customizedVoiceMatchingSpeakers`.
+
+<Warning>
+  Updating `customizedVoiceMatchingSpeakers` alone does **not** re-synthesize audio. After patching, call `POST /dubs/regenerateDub` with the associated `dubId` to apply the new voice assignments. The backend will automatically clear `fileNameToDubs` entries for affected speakers so that only those segments get re-synthesized.
+</Warning>
+
+### Path parameters
+
+<ParamField path="translationId" type="string" required>
+  The ID of the translation to update.
+</ParamField>
+
+### Request body
+
+<ParamField body="customizedVoiceMatchingSpeakers" type="array">
+  Array of per-speaker voice configuration objects. Use this field when `voiceMatchingMode` is `"customized"` to control each speaker's synthesis strategy independently.
+
+  Each entry in the array contains:
+
+  <Expandable title="Speaker config fields">
+    <ParamField body="speaker" type="string" required>
+      The speaker label, exactly as it appears in the segment data (for example, `"Speaker 1"`). Speaker labels are case-sensitive.
+    </ParamField>
+    <ParamField body="voiceMatchingMode" type="string" required>
+      Synthesis mode for this speaker: `"source"` (clone from source audio), `"native"` (stock TTS voice), or `"customized"` (explicit voice ID).
+    </ParamField>
+    <ParamField body="voiceId" type="string">
+      Voice identifier to use when `voiceMatchingMode` is `"native"` or `"customized"` (for example, `"elevenlabs-abc123"`). See `GET /voices` for available voice IDs.
+    </ParamField>
+    <ParamField body="voiceName" type="string">
+      Display name for the selected voice (for example, `"Rachel"`). Optional — used for reference in the editor.
+    </ParamField>
+  </Expandable>
+
+  Two sentinel speaker values are also supported:
+  - `"Retain audio"` — preserve the original source audio for segments with this speaker label instead of synthesizing.
+  - `"Remove audio"` — silence segments with this speaker label in the dub output.
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash PATCH voice assignments
+curl -X PATCH https://translate-api.speechlab.ai/v1/translations/64c2a3f1b7e8d9f0a1b2c3d4 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "customizedVoiceMatchingSpeakers": [
+      {
+        "speaker": "Speaker 1",
+        "voiceMatchingMode": "source"
+      },
+      {
+        "speaker": "Speaker 2",
+        "voiceMatchingMode": "native",
+        "voiceId": "elevenlabs-rachel",
+        "voiceName": "Rachel"
+      },
+      {
+        "speaker": "Speaker 3",
+        "voiceMatchingMode": "source"
+      }
+    ]
+  }'
+```
+
+</CodeGroup>
+
+After a successful PATCH, follow up with `POST /dubs/regenerateDub` to apply the new voice assignments to the dub.
+
+---
+
+## POST /translations/{translationId}/segments
+
+`POST https://translate-api.speechlab.ai/v1/translations/{translationId}/segments`
+
+Use this endpoint to edit the translated text of one or more segments in bulk. When you submit updated segments, the API automatically clears the `fileNameToDubs` entries for those segments and sets `dub.isDubUpdated = false` on the associated dub, signaling that re-synthesis is needed.
+
+### Path parameters
+
+<ParamField path="translationId" type="string" required>
+  The ID of the translation whose segments you want to edit.
+</ParamField>
+
+### Request body
+
+Pass an array of segment objects. Each entry must include the segment's `_id` and the updated fields.
+
+<ParamField body="segments" type="array" required>
+  Array of segment update objects.
+
+  <Expandable title="Segment update fields">
+    <ParamField body="segments[]._id" type="string" required>
+      The ID of the segment to update. Retrieve segment IDs from `GET /translations/{translationId}`.
+    </ParamField>
+    <ParamField body="segments[].content" type="string">
+      The updated translated text for this segment.
+    </ParamField>
+    <ParamField body="segments[].startTimeMs" type="number">
+      Updated start time in milliseconds.
+    </ParamField>
+    <ParamField body="segments[].endTimeMs" type="number">
+      Updated end time in milliseconds.
+    </ParamField>
+    <ParamField body="segments[].speaker" type="string">
+      Updated speaker label. Must match the exact casing used in the source segment data.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Example
+
+<CodeGroup>
+
+```bash Bulk segment edit
+curl -X POST https://translate-api.speechlab.ai/v1/translations/64c2a3f1b7e8d9f0a1b2c3d4/segments \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "segments": [
+      {
+        "_id": "64c2a3f1b7e8d9f0a1b2c3d5",
+        "content": "Hola, bienvenidos a nuestra demostración."
+      },
+      {
+        "_id": "64c2a3f1b7e8d9f0a1b2c3d6",
+        "content": "Hoy les mostraré cómo funciona la plataforma."
+      }
+    ]
+  }'
+```
+
+</CodeGroup>
+
+<Note>
+  After editing segments, call `POST /dubs/regenerateDub` to re-synthesize the affected audio, then `POST /dubs/merge` to rebuild the final video. The `dub.isDubUpdated` flag will be `false` until the merge completes successfully.
+</Note>

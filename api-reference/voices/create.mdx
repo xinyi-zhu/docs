@@ -1,0 +1,112 @@
+---
+title: "POST /voices — create a cloned voice from source audio"
+description: "Clone a speaker's voice from source audio, then reference the returned voiceId in customizedVoiceMatchingSpeakers to use it across any dubbing project."
+---
+
+Voice cloning lets you create a synthetic voice that mimics a specific speaker from your source audio. Once created, a cloned voice is stored under your account and can be reused across any number of projects. You reference it by its `voiceId` when configuring per-speaker voice assignments via `customizedVoiceMatchingSpeakers`. Cloning quality depends on the quality and duration of the source audio — at least 10 seconds of clean, uninterrupted speech per speaker is required.
+
+## Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/voices
+```
+
+## Request body
+
+<ParamField body="name" type="string" required>
+  A human-readable label for the cloned voice (e.g. `"Alice — product walkthrough"`). Appears in the voice list and dashboard.
+</ParamField>
+
+<ParamField body="fileKey" type="string" required>
+  The S3 object key for the source audio or video file, as returned by an upload endpoint. The pipeline extracts the speaker's vocals from this file to build the voice model.
+</ParamField>
+
+<ParamField body="language" type="string" required>
+  The BCP-47 language code of the speaker in the source audio (e.g. `"en"`, `"es"`, `"fr"`). Use `GET /voice-library/languages` to enumerate supported values.
+</ParamField>
+
+<ParamField body="speakerLabel" type="string">
+  The speaker label as it appears in the diarized transcript (e.g. `"Speaker 1"`). Providing this helps the pipeline isolate the correct speaker when the source audio contains multiple voices. Speaker labels are case-sensitive — copy the value directly from the transcription segment data.
+</ParamField>
+
+## Response fields
+
+<ResponseField name="_id" type="string">
+  MongoDB ObjectId for the voice document.
+</ResponseField>
+
+<ResponseField name="voiceId" type="string">
+  The identifier you pass as `voiceId` in `customizedVoiceMatchingSpeakers`. Store this value.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The label you provided when creating the voice.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  The current cloning pipeline status. Voice cloning is asynchronous — poll `GET /voices/{voiceId}` until `status === "COMPLETE"` before using the voice in a dubbing project.
+</ResponseField>
+
+## Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/voices \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Alice — product walkthrough",
+    "fileKey": "1730924800000_product-demo.mp4",
+    "language": "en",
+    "speakerLabel": "Speaker 1"
+  }'
+```
+
+</CodeGroup>
+
+```json
+{
+  "_id": "65a1d3c4b2e7f400138bcdef",
+  "voiceId": "speechlab-clone-alice-001",
+  "name": "Alice — product walkthrough",
+  "language": "en",
+  "status": "GENERATING"
+}
+```
+
+## Using the cloned voice in a dub
+
+Once the voice status is `COMPLETE`, pass its `voiceId` in the `customizedVoiceMatchingSpeakers` array on your translation. You can mix cloned and stock voices per speaker:
+
+<CodeGroup>
+
+```bash cURL
+curl -X PATCH https://translate-api.speechlab.ai/v1/translations/63f2a9b1c4e7d200148abcde \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "customizedVoiceMatchingSpeakers": [
+      {
+        "speaker": "Speaker 1",
+        "voiceMatchingMode": "customized",
+        "voiceId": "speechlab-clone-alice-001",
+        "voiceName": "Alice — product walkthrough"
+      },
+      {
+        "speaker": "Speaker 2",
+        "voiceMatchingMode": "native",
+        "voiceId": "elevenlabs-adam",
+        "voiceName": "Adam"
+      }
+    ]
+  }'
+```
+
+</CodeGroup>
+
+After patching the translation, call `POST /dubs/regenerateDub` to re-synthesize the segments using the updated voice assignments.
+
+<Note>
+  Voice cloning requires **at least 10 seconds of clean source speech** per speaker. Audio with background music, overlapping voices, or heavy compression degrades clone quality. If your source audio does not meet this threshold, assign a stock voice from `GET /voice-library` using `voiceMatchingMode: "native"` instead.
+</Note>

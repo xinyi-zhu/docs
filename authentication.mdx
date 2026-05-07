@@ -1,0 +1,190 @@
+---
+title: "Authenticate requests to the SpeechLab Dubbing API"
+description: "Get a JWT access token, pass it on every request, refresh it when it expires, and manage accounts with self-signup, password reset, or Google SSO."
+---
+
+Every SpeechLab API request — except the auth endpoints themselves — requires a valid JWT access token passed as a Bearer header. This page explains how to get a token, keep it fresh, create a new account from scratch, and recover from common auth errors.
+
+## Pass your token on every request
+
+Once you have an access token, include it in the `Authorization` header on every API call:
+
+```bash
+Authorization: Bearer <jwtToken>
+```
+
+The token value is `tokens.accessToken.jwtToken` from the login or refresh response.
+
+## Get an access token
+
+Call the login endpoint with your email and password:
+
+```bash
+curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "you@example.com",
+    "password": "yourpassword"
+  }'
+```
+
+A successful response returns three tokens:
+
+```json
+{
+  "user": {
+    "_id": "651dc...",
+    "email": "you@example.com"
+  },
+  "tokens": {
+    "accessToken":  { "jwtToken": "eyJraWQ..." },
+    "idToken":      { "jwtToken": "eyJraWQ..." },
+    "refreshToken": { "token":    "eyJjdHk..." }
+  }
+}
+```
+
+## Token lifetimes
+
+| Token | Field | Lifetime | Purpose |
+| --- | --- | --- | --- |
+| Access token | `tokens.accessToken.jwtToken` | ~1 hour | Authenticate all API requests |
+| ID token | `tokens.idToken.jwtToken` | ~1 hour | Carries identity claims; not used for API auth |
+| Refresh token | `tokens.refreshToken.token` | ~30 days | Mint a new access token without re-logging in |
+
+<Warning>
+  The ID token is not accepted by the API for authorization. Always use `accessToken.jwtToken` in the `Authorization: Bearer` header.
+</Warning>
+
+## Refresh an expired access token
+
+When your access token expires, use the refresh token to get a new one without prompting the user to log in again:
+
+```bash
+curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/refresh-tokens \
+  -H "Content-Type: application/json" \
+  -d '{
+    "refreshToken": "eyJjdHk..."
+  }'
+```
+
+The response returns a new full token bundle. Store both the new access token and the new refresh token — the refresh token may rotate on each use.
+
+<Tip>
+  Refresh proactively before the access token expires rather than waiting for a 401. A good pattern is to refresh when you receive a token that's within 5 minutes of its expiry time.
+</Tip>
+
+## Handling 401 errors
+
+A `401 Unauthorized` response means your access token is missing, malformed, or expired. When this happens:
+
+1. Call `POST /auth/refresh-tokens` with your refresh token.
+2. Retry the original request with the new access token.
+3. If the refresh token is also expired (after ~30 days), call `POST /auth/login` again.
+
+## Self-signup
+
+If you don't have an account yet, you can register directly through the API.
+
+<Steps>
+  <Step title="Register">
+    Submit your name, email, and a password. The API sends a 6-digit confirmation code to your email address.
+
+    ```bash
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/register \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Ada Lovelace",
+        "email": "ada@example.com",
+        "password": "securepassword"
+      }'
+    ```
+  </Step>
+
+  <Step title="Confirm your email">
+    Pass the 6-digit code from your email to confirm the account:
+
+    ```bash
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/register/confirmation \
+      -H "Content-Type: application/json" \
+      -d '{
+        "email": "ada@example.com",
+        "confirmationCode": "123456"
+      }'
+    ```
+
+    If the code expired or you didn't receive it, resend it:
+
+    ```bash
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/register/resend-confirmation-code \
+      -H "Content-Type: application/json" \
+      -d '{
+        "email": "ada@example.com"
+      }'
+    ```
+  </Step>
+
+  <Step title="Log in">
+    Once confirmed, log in to receive your tokens:
+
+    ```bash
+    curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/login \
+      -H "Content-Type: application/json" \
+      -d '{
+        "email": "ada@example.com",
+        "password": "securepassword"
+      }'
+    ```
+  </Step>
+</Steps>
+
+## Forgot password
+
+If you've lost your password, request a reset code by email, then set a new password using that code.
+
+```bash
+# Step 1: Request a reset code
+curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/forgot-password \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "ada@example.com"
+  }'
+```
+
+```bash
+# Step 2: Set the new password using the code from your email
+curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/reset-password \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "ada@example.com",
+    "confirmationCode": "654321",
+    "newPassword": "newsecurepassword"
+  }'
+```
+
+After the password is reset, log in with `POST /auth/login` to get fresh tokens.
+
+## Google SSO
+
+SpeechLab supports federated Google login. To initiate Google authentication:
+
+```bash
+# Step 1: Start the OAuth flow
+curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/google \
+  -H "Content-Type: application/json"
+```
+
+```bash
+# Step 2: Exchange the authorization code for tokens (called by your OAuth callback handler)
+curl -X POST https://api-translate-dev.speechlab.ai/v1/auth/google/callback \
+  -H "Content-Type: application/json" \
+  -d '{
+    "code": "<google-oauth-authorization-code>"
+  }'
+```
+
+The callback response returns the same token bundle as the standard login endpoint, so the same token storage and refresh logic applies.
+
+<Note>
+  Auth endpoints (`POST /auth/*`) are rate-limited to 20 requests per 15 minutes per IP address on production. The development environment does not enforce this limit.
+</Note>

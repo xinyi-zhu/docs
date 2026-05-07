@@ -1,0 +1,213 @@
+---
+title: "Multipart upload for large media files over 100 MB"
+description: "Split files into S3 multipart parts, upload each part in parallel, then finalize to assemble the object. Recommended for files over 100 MB."
+---
+
+The multipart upload protocol lets you upload large media files reliably by splitting them into independent parts that can be uploaded in parallel and retried individually if a network error occurs. The SpeechLab API orchestrates the S3 multipart session — you call three endpoints in sequence: initialize, get per-part presigned URLs, and finalize. Each part can be at most 100 MB. Use this flow for any file over 100 MB; for smaller files, the [single presigned URL flow](/api-reference/uploads/presigned-url) is simpler.
+
+## Endpoints
+
+| Step | Method | Path |
+| --- | --- | --- |
+| 1. Initialize | `POST` | `/uploads/initialize-multipart-upload` |
+| 2. Get part URLs | `POST` | `/uploads/get-multipart-preSigned-urls` |
+| 3. Finalize | `POST` | `/uploads/finalize-multipart-upload` |
+
+---
+
+## Step 1 — Initialize the multipart upload
+
+```
+POST https://translate-api.speechlab.ai/v1/uploads/initialize-multipart-upload
+```
+
+### Request body
+
+<ParamField body="name" type="string" required>
+  The original filename, including extension (e.g. `"documentary.mp4"`). Used to construct the S3 object key.
+</ParamField>
+
+### Response fields
+
+<ResponseField name="fileUuid" type="string">
+  Stable S3 key prefix for this upload and all artifacts derived from it. Store this value.
+</ResponseField>
+
+<ResponseField name="fileKey" type="string">
+  The S3 object key (e.g. `"1730924800000_documentary.mp4"`). Pass this to all subsequent multipart endpoints.
+</ResponseField>
+
+<ResponseField name="fileId" type="string">
+  The S3 multipart upload ID assigned by AWS. Required for steps 2 and 3.
+</ResponseField>
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/uploads/initialize-multipart-upload \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "documentary.mp4"
+  }'
+```
+
+</CodeGroup>
+
+```json
+{
+  "fileUuid": "1730924800000",
+  "fileKey": "1730924800000_documentary.mp4",
+  "fileId": "VXBsb2FkSWQ..."
+}
+```
+
+---
+
+## Step 2 — Get presigned URLs for each part
+
+```
+POST https://translate-api.speechlab.ai/v1/uploads/get-multipart-preSigned-urls
+```
+
+### Request body
+
+<ParamField body="fileKey" type="string" required>
+  The `fileKey` returned from the initialize call.
+</ParamField>
+
+<ParamField body="fileId" type="string" required>
+  The `fileId` returned from the initialize call.
+</ParamField>
+
+<ParamField body="parts" type="number" required>
+  The total number of parts you will upload. Divide your file size by your chosen part size (up to 100 MB) and round up. For example, a 350 MB file split into 100 MB parts requires `parts: 4`.
+</ParamField>
+
+### Response fields
+
+<ResponseField name="presignedUrls" type="array">
+  An array of objects, one per part.
+
+  <Expandable title="properties">
+    <ResponseField name="presignedUrls[].PartNumber" type="number">
+      The 1-based part index. You must include this value in the finalize call.
+    </ResponseField>
+
+    <ResponseField name="presignedUrls[].signedUrl" type="string">
+      The S3 presigned URL for this specific part. PUT the corresponding byte range of your file to this URL.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/uploads/get-multipart-preSigned-urls \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "fileKey": "1730924800000_documentary.mp4",
+    "fileId": "VXBsb2FkSWQ...",
+    "parts": 4
+  }'
+```
+
+</CodeGroup>
+
+```json
+{
+  "presignedUrls": [
+    { "PartNumber": 1, "signedUrl": "https://s3.amazonaws.com/...&partNumber=1&..." },
+    { "PartNumber": 2, "signedUrl": "https://s3.amazonaws.com/...&partNumber=2&..." },
+    { "PartNumber": 3, "signedUrl": "https://s3.amazonaws.com/...&partNumber=3&..." },
+    { "PartNumber": 4, "signedUrl": "https://s3.amazonaws.com/...&partNumber=4&..." }
+  ]
+}
+```
+
+### Upload each part
+
+PUT the corresponding byte range of your file to each `signedUrl`. You must capture the `ETag` response header from every PUT — S3 requires these values in the finalize step.
+
+<CodeGroup>
+
+```bash cURL — part 1 of 4 (bytes 0–104857599)
+curl -X PUT "https://s3.amazonaws.com/...&partNumber=1&..." \
+  --data-binary @<(dd if=documentary.mp4 bs=1M count=100 skip=0 2>/dev/null) \
+  -D - \
+  | grep -i etag
+# ETag: "d8e8fca2dc0f896fd7cb4cb0031ba249"
+```
+
+</CodeGroup>
+
+<Note>
+  Save the `ETag` value from each PUT response. S3 returns it as a response header (`ETag: "..."`). You need all ETags to finalize the upload. If you miss an ETag, you cannot complete the upload without re-uploading that part.
+</Note>
+
+---
+
+## Step 3 — Finalize the upload
+
+```
+POST https://translate-api.speechlab.ai/v1/uploads/finalize-multipart-upload
+```
+
+Once all parts are uploaded, call finalize to instruct S3 to assemble the parts into a single object.
+
+### Request body
+
+<ParamField body="fileKey" type="string" required>
+  The `fileKey` from the initialize call.
+</ParamField>
+
+<ParamField body="fileId" type="string" required>
+  The `fileId` from the initialize call.
+</ParamField>
+
+<ParamField body="parts" type="array" required>
+  An array of objects with the `PartNumber` and `ETag` for each uploaded part, in ascending `PartNumber` order.
+
+  <Expandable title="properties">
+    <ResponseField name="parts[].PartNumber" type="number">
+      The 1-based part index, matching the value from the presigned URLs response.
+    </ResponseField>
+
+    <ResponseField name="parts[].ETag" type="string">
+      The ETag header value captured from the corresponding PUT response.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/uploads/finalize-multipart-upload \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "fileKey": "1730924800000_documentary.mp4",
+    "fileId": "VXBsb2FkSWQ...",
+    "parts": [
+      { "PartNumber": 1, "ETag": "d8e8fca2dc0f896fd7cb4cb0031ba249" },
+      { "PartNumber": 2, "ETag": "a87ff679a2f3e71d9181a67b7542122c" },
+      { "PartNumber": 3, "ETag": "1679091c5a880faf6fb5e6087eb1b2dc" },
+      { "PartNumber": 4, "ETag": "8f14e45fceea167a5a36dedd4bea2543" }
+    ]
+  }'
+```
+
+</CodeGroup>
+
+A successful finalize response confirms the object is assembled and ready. Use the `fileKey` to reference the upload in a project creation call:
+
+```json
+{
+  "mediaFileURI": "s3://speechlab-uploads/1730924800000_documentary.mp4"
+}
+```
+
+<Note>
+  Each part must be **at most 100 MB** in size. S3 enforces a minimum part size of 5 MB for all parts except the last. Parts can be uploaded in parallel — there is no ordering requirement for the PUT requests, only for the `parts` array in the finalize call.
+</Note>

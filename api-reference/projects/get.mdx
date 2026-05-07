@@ -1,0 +1,114 @@
+---
+title: "GET /projects/{projectId} — fetch project details"
+description: "Fetch a single project by ID and get the full nested document tree: content, transcription, translations, dubs, and output media URIs when complete."
+---
+
+Fetching a project by ID returns the complete document tree for that project — including the original content metadata, transcription status, all translations, and every dub variant with its current pipeline status and output media. This is the primary endpoint you will poll while a dub is in progress, and the one you query to retrieve the final output media URIs.
+
+## Endpoint
+
+```
+GET https://translate-api.speechlab.ai/v1/projects/{projectId}
+```
+
+## Path parameters
+
+<ParamField path="projectId" type="string" required>
+  The MongoDB ObjectId of the project. Returned in the `project._id` field when you created the project with `POST /projects/createProjectAndDub` or `POST /projects/createProjectAndTranscribe`.
+</ParamField>
+
+## Navigating the response
+
+The response document nests the data model from top to bottom:
+
+```
+project
+  └── content              — the original uploaded media
+  └── transcription        — ASR output and status
+  └── translations[]       — one object per target language
+       └── dubs[]          — one object per voiceMatchingMode variant
+            └── medias[]   — output mp3/mp4 files when complete
+```
+
+To check whether a dub is ready, read:
+
+```
+translations[0].dubs[0].status
+```
+
+The terminal success value is `"COMPLETE"`. The full status lifecycle is:
+
+```
+NOT_STARTED → SUBMITTED → GENERATING → PROCESSING → MLCOMPLETE → COMPLETE
+```
+
+A Dub has two independent status fields:
+
+- **`status`** — tracks the TTS synthesis pipeline.
+- **`mergeStatus`** — tracks the audio-mix and video-encode pipeline. Check this field after calling `POST /dubs/merge`.
+
+## Example
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/projects/63a8e1f2c4d5b60013ab1234 \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "_id": "63a8e1f2c4d5b60013ab1234",
+  "name": "My Product Demo",
+  "status": "COMPLETE",
+  "sourceLanguage": "en",
+  "content": {
+    "_id": "63a8e2aac4d5b60013ab9999",
+    "fileUuid": "1730abc123",
+    "contentDuration": 95.4
+  },
+  "transcription": {
+    "_id": "63a8e3bbc4d5b60013ab0001",
+    "status": "COMPLETE"
+  },
+  "translations": [
+    {
+      "_id": "63a8e4ccc4d5b60013ab0002",
+      "targetLanguage": "es",
+      "status": "COMPLETE",
+      "dubs": [
+        {
+          "_id": "63a8e5ddc4d5b60013ab0003",
+          "voiceMatchingMode": "source",
+          "status": "COMPLETE",
+          "mergeStatus": "COMPLETE",
+          "medias": [
+            {
+              "_id": "63a8e6eec4d5b60013ab0004",
+              "category": "video",
+              "uri": "s3://speechlab-output/63a8e.../target.mp4",
+              "format": "mp4"
+            },
+            {
+              "_id": "63a8e7ffc4d5b60013ab0005",
+              "category": "audio",
+              "uri": "s3://speechlab-output/63a8e.../target.mp3",
+              "format": "mp3"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+When `translations[0].dubs[0].status === "COMPLETE"`, the `medias` array is populated with S3 URIs. Use `POST /media/get-presigned-url` with a media `_id` to generate a downloadable HTTPS URL valid for 1 hour.
+
+<Note>
+Poll this endpoint every 5–10 seconds for active jobs. For longer videos (over 5 minutes) back off to every 30 seconds. If there is no status progress after 1 hour, treat the job as failed and check the `ERROR` status value.
+</Note>

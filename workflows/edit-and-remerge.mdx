@@ -1,0 +1,143 @@
+---
+title: "Edit segments and re-merge audio in a finished dub"
+description: "Fix text or speaker on individual segments in a completed dub, re-synthesize only what changed, then re-encode the final video without a full re-dub."
+---
+
+The edit-and-remerge workflow lets you make targeted corrections to a dub that has already finished. Instead of re-running the full pipeline, you edit one or more translation segments, re-synthesize just the affected audio, and re-merge the vocals track into the final video. This is significantly faster and cheaper than starting over.
+
+Use this workflow when a finished dub has a word that needs fixing, a speaker label that needs correcting, or timing that needs adjustment — and you don't want to wait for a full re-dub.
+
+<Steps>
+  <Step title="Edit one or more translation segments">
+    Call `POST /translations/{translationId}/segments/edit-bulk` with the segments you want to change. You can update `content`, `speaker`, `startTimeMs`, or `endTimeMs`.
+
+    ```bash
+    curl -X POST \
+      https://translate-api.speechlab.ai/v1/translations/64b2f.../segments/edit-bulk \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "segments": [
+          {
+            "_id": "67h3c...",
+            "content": "Bienvenidos a la conferencia de resultados del cuarto trimestre de 2024."
+          }
+        ]
+      }'
+    ```
+
+    The backend automatically:
+    - Clears the `fileNameToDubs` audio pointer for any segment you edited
+    - Sets `dub.isDubUpdated = false` on the associated dub
+
+    You do not need to clear these fields yourself.
+  </Step>
+
+  <Step title="Verify isDubUpdated is false">
+    After the edit, fetch the dub to confirm `isDubUpdated === false`. This flag is the source of truth for whether the dub output matches the current segment text.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/dubs/64c3g... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "COMPLETE",
+      "mergeStatus": "COMPLETE",
+      "isDubUpdated": false
+    }
+    ```
+
+    When `isDubUpdated` is `false`, the dub output no longer matches the current segments. This is the same flag that drives the **Merge changes to dub** button in the SpeechLab UI.
+  </Step>
+
+  <Step title="Re-synthesize the changed segments">
+    Call `POST /dubs/regenerateDub` to re-run TTS for segments that are missing audio (those whose `fileNameToDubs` entries were cleared in step 1). Only segments without audio are synthesized — unchanged segments are reused.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/dubs/regenerateDub \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "dubId": "64c3g..."
+      }'
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "SUBMITTED"
+    }
+    ```
+
+    Poll `GET /dubs/{dubId}` until `status === "COMPLETE"` before proceeding.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/dubs/64c3g... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+  </Step>
+
+  <Step title="Re-merge the final video">
+    Once synthesis is complete, call `POST /dubs/merge` to mix the updated vocals track with the background audio and re-encode the final video. This is a separate pipeline from synthesis.
+
+    ```bash
+    curl -X POST https://translate-api.speechlab.ai/v1/dubs/merge \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "dubId": "64c3g..."
+      }'
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "mergeStatus": "SUBMITTED"
+    }
+    ```
+  </Step>
+
+  <Step title="Poll mergeStatus until complete">
+    Poll `GET /dubs/{dubId}` and check `mergeStatus`. The final video is ready when `mergeStatus === "COMPLETE"`.
+
+    ```bash
+    curl https://translate-api.speechlab.ai/v1/dubs/64c3g... \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    ```json
+    {
+      "_id": "64c3g...",
+      "status": "COMPLETE",
+      "mergeStatus": "COMPLETE",
+      "isDubUpdated": true,
+      "medias": [
+        { "category": "video", "uri": "s3://.../target.mp4", "format": "mp4" },
+        { "category": "audio", "uri": "s3://.../target.mp3", "format": "mp3" }
+      ]
+    }
+    ```
+
+    When `mergeStatus` returns to `"COMPLETE"`, `isDubUpdated` is set back to `true` and the output files are updated. Use `POST /media/getMediaPresignedURL` to get a download URL.
+  </Step>
+</Steps>
+
+## regenerateDub vs merge
+
+These two endpoints do different things and must be called in sequence:
+
+| Endpoint | What it does |
+|---|---|
+| `POST /dubs/regenerateDub` | Re-runs TTS for segments that have no audio in `fileNameToDubs`. Updates `dub.status`. |
+| `POST /dubs/merge` | Takes all per-segment audio, rebuilds the full vocals track, mixes with background audio, and re-encodes the video. Updates `dub.mergeStatus`. |
+
+<Warning>
+  The merge endpoint rebuilds the vocals track from scratch using the per-segment audio in `fileNameToDubs`. If any segment is missing audio when merge runs, the worker re-synthesizes it automatically. Always call `regenerateDub` first and wait for `status === "COMPLETE"` to ensure all segments have audio before merging.
+</Warning>
+
+<Note>
+  `dub.status` and `dub.mergeStatus` are independent. After a merge completes, `status` is unchanged — only `mergeStatus` flips back to `"COMPLETE"`.
+</Note>

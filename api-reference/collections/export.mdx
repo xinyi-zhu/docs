@@ -1,0 +1,129 @@
+---
+title: "Export a collection of dubbed projects as a zip file"
+description: "Trigger a batch export job for a collection, poll GET /collections/{id} until downloadUrl is populated, then fetch the zip of all dub output files."
+---
+
+Once you have created a collection and assigned projects to it, you can export all their dubbed output files in a single operation. The export runs asynchronously — you call the export endpoint, and SpeechLab packages the dub media files into a zip and stores it in S3. You then poll the collection until the `downloadUrl` field is populated, at which point the zip is ready to download. Before triggering an export, you can run a billing pre-flight check to confirm you have enough credits to cover the export cost.
+
+## Full export flow
+
+<Steps>
+  <Step title="Create a collection and assign projects">
+    Follow the steps in [POST /collections](/api-reference/collections/create) to create a collection and assign projects to it via `PATCH /projects/{projectId}`.
+  </Step>
+
+  <Step title="(Optional) Check export billing">
+    If your account uses credit-based billing, run the pre-flight check before triggering the export to avoid a mid-job failure.
+
+    ```
+    POST https://translate-api.speechlab.ai/v1/dubs/check-export-billing
+    ```
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl -X POST https://translate-api.speechlab.ai/v1/dubs/check-export-billing \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "collectionId": "65b4e7f2c3d8a100129cdefg"
+      }'
+    ```
+
+    </CodeGroup>
+
+    A `200` response means you have sufficient credits. A `400` response includes the available and required credit counts:
+
+    ```json
+    {
+      "code": 400,
+      "message": "Project owner does not have enough credits for this export. Available: 42, Required: 120"
+    }
+    ```
+
+    <Note>
+      Organizations on `billingType: "Invoice"` bypass credit checks — the pre-flight endpoint will return `200` regardless of credit balance.
+    </Note>
+  </Step>
+
+  <Step title="Trigger the export">
+    ```
+    POST https://translate-api.speechlab.ai/v1/projects/exportCollection/{collectionId}
+    ```
+
+    The endpoint accepts the collection ID as a path parameter. The body can include export options such as the target language or file format.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl -X POST https://translate-api.speechlab.ai/v1/projects/exportCollection/65b4e7f2c3d8a100129cdefg \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{}'
+    ```
+
+    </CodeGroup>
+
+    The endpoint returns `200` and queues the export job. The `downloadUrl` on the collection document will be `null` until the job completes.
+  </Step>
+
+  <Step title="Poll the collection for downloadUrl">
+    Call `GET /collections/{collectionId}` every 10–30 seconds until the `downloadUrl` field is no longer `null`.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl https://translate-api.speechlab.ai/v1/collections/65b4e7f2c3d8a100129cdefg \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    </CodeGroup>
+
+    When the export is ready, the response includes a presigned S3 URL:
+
+    ```json
+    {
+      "_id": "65b4e7f2c3d8a100129cdefg",
+      "name": "Q1 2025 Campaign Dubs",
+      "downloadUrl": "https://speechlab-exports.s3.amazonaws.com/collections/65b4e7f2c3d8a100129cdefg.zip?X-Amz-Algorithm=..."
+    }
+    ```
+  </Step>
+
+  <Step title="Download the zip">
+    GET the `downloadUrl` to download the packaged zip of all dub output files. No `Authorization` header is required.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl -L "https://speechlab-exports.s3.amazonaws.com/collections/65b4e7f2c3d8a100129cdefg.zip?X-Amz-Algorithm=..." \
+      -o q1-2025-campaign-dubs.zip
+    ```
+
+    </CodeGroup>
+  </Step>
+</Steps>
+
+## Billing pre-flight endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/dubs/check-export-billing
+```
+
+### Request body
+
+<ParamField body="collectionId" type="string" required>
+  The `_id` of the collection you intend to export.
+</ParamField>
+
+### Response
+
+Returns `200` if the account has enough credits to cover the export. Returns `400` with a message specifying the available and required credit counts if credits are insufficient.
+
+<Note>
+  All dubs in the collection must have `status === "COMPLETE"` before triggering an export. Projects with dubs still in progress are skipped or cause the export job to error — confirm all dubs are finished before calling the export endpoint.
+</Note>
+
+<Note>
+  The `downloadUrl` is a time-limited presigned URL. If it expires before you download the file, re-trigger the export to generate a new one.
+</Note>

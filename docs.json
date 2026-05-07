@@ -1,0 +1,118 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "luma",
+  "name": "SpeechLab AI Dubbing API",
+  "colors": {
+    "primary": "#5B5BD6",
+    "light": "#EEF0FF",
+    "dark": "#3D3DAB"
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/speechlabinc"
+    }
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "authentication"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/data-model",
+              "concepts/status-lifecycle",
+              "concepts/voice-modes"
+            ]
+          },
+          {
+            "group": "Workflows",
+            "pages": [
+              "workflows/one-call-dub",
+              "workflows/transcribe-review-dub",
+              "workflows/edit-and-remerge",
+              "workflows/voice-customization",
+              "workflows/batch-export"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/file-upload",
+              "guides/polling",
+              "guides/error-handling",
+              "guides/rate-limits"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Auth",
+            "pages": [
+              "api-reference/auth/login",
+              "api-reference/auth/register",
+              "api-reference/auth/refresh-tokens",
+              "api-reference/auth/forgot-password"
+            ]
+          },
+          {
+            "group": "Projects",
+            "pages": [
+              "api-reference/projects/list",
+              "api-reference/projects/get",
+              "api-reference/projects/create-and-dub",
+              "api-reference/projects/create-and-transcribe",
+              "api-reference/projects/export"
+            ]
+          },
+          {
+            "group": "Translations & Dubs",
+            "pages": [
+              "api-reference/translations/create",
+              "api-reference/translations/get",
+              "api-reference/translations/update",
+              "api-reference/dubs/get",
+              "api-reference/dubs/regenerate",
+              "api-reference/dubs/merge"
+            ]
+          },
+          {
+            "group": "Uploads & Media",
+            "pages": [
+              "api-reference/uploads/presigned-url",
+              "api-reference/uploads/multipart",
+              "api-reference/uploads/youtube",
+              "api-reference/media/get-presigned-url"
+            ]
+          },
+          {
+            "group": "Voices & Collections",
+            "pages": [
+              "api-reference/voices/list",
+              "api-reference/voices/create",
+              "api-reference/collections/create",
+              "api-reference/collections/export"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "website": "https://speechlab.ai"
+    }
+  }
+}

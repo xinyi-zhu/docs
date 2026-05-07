@@ -1,0 +1,79 @@
+---
+title: "POST /projects/createProjectAndTranscribe — ASR only"
+description: "Create a project and run only the speech recognition step, letting you review and edit the transcript and translation before committing to synthesis."
+---
+
+Use this endpoint when you want humans to review the transcript or translation before paying for TTS synthesis. It creates a project and runs only the ASR (transcription) step. Once transcription is complete, you can review and edit segments via the editor or the bulk-edit API, then trigger machine translation and dubbing as separate steps. This is the workflow the SpeechLab editor uses by default.
+
+## Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/projects/createProjectAndTranscribe
+```
+
+## When to use this endpoint
+
+| Use `createProjectAndDub` when… | Use `createProjectAndTranscribe` when… |
+| --- | --- |
+| You trust automatic transcription and translation | You need humans to verify transcript accuracy |
+| Turnaround speed is the priority | Accuracy is the priority |
+| Content is clearly spoken and low-noise | Source audio has accents, jargon, or technical terms |
+| You do not need per-segment review | You want to catch translation errors before billing for synthesis |
+
+## Request body
+
+<ParamField path="name" type="string" required>
+  A human-readable label for the project.
+</ParamField>
+
+<ParamField path="sourceLanguage" type="string" required>
+  BCP-47 language code for the source audio (e.g. `"en"`, `"ja"`, `"de"`). Use `GET /v1/languages` to enumerate all supported codes.
+</ParamField>
+
+<ParamField path="mediaFileURI" type="string" required>
+  The S3 URI of your uploaded media file (e.g. `"s3://speechlab-uploads/1730abc_my-video.mp4"`). Obtain this after completing the upload flow.
+</ParamField>
+
+## Example
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://translate-api.speechlab.ai/v1/projects/createProjectAndTranscribe \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Medical Lecture — Review Required",
+    "sourceLanguage": "en",
+    "mediaFileURI": "s3://speechlab-uploads-dev/1730abc123_lecture.mp4"
+  }'
+```
+
+</CodeGroup>
+
+### Example response
+
+```json
+{
+  "project": {
+    "_id": "63b1f0a2c4d5b60013cd5678"
+  },
+  "content": {
+    "_id": "63b1f1b3c4d5b60013cd9999"
+  }
+}
+```
+
+## Next steps after transcription completes
+
+Poll `GET /projects/{projectId}` until `transcription.status === "COMPLETE"`. Then follow these steps to continue the pipeline:
+
+1. **Review and edit the transcript** — use `POST /v1/transcriptions/{id}/segments/edit-bulk` to correct words, timings, or speaker labels.
+2. **Trigger machine translation** — call `POST /v1/translations` with the `projectId` and `targetLanguage`.
+3. **Review and edit the translation** — use `POST /v1/translations/{id}/segments/edit-bulk` to refine the translated text.
+4. **Trigger dubbing** — call `POST /v1/dubs` to start TTS synthesis.
+5. **Poll for dub completion** — poll `GET /v1/dubs/{dubId}` until `status === "COMPLETE"`.
+
+<Note>
+The `inSyncWithLatestTranscript` flag on a translation becomes `false` if you edit the transcript after the translation has already run. In that case, regenerate the translation via `POST /v1/translations/regenerateTranslation` before creating a dub.
+</Note>

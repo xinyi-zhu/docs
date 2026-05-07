@@ -1,0 +1,115 @@
+---
+title: "Download a dubbed media file using a presigned URL"
+description: "Exchange a media record's _id for a time-limited HTTPS download URL once your dub reaches COMPLETE status. The URL is valid for one hour."
+---
+
+When a dub finishes, the output files — typically an `.mp4` video and an `.mp3` audio track — are stored in a private S3 bucket. To download them, you request a presigned HTTPS URL for each media record. The URL is valid for one hour and does not require authentication, so you can pass it directly to a video player, a download link, or a backend transfer.
+
+## When to call this endpoint
+
+Check `dub.status === "COMPLETE"` on the project before requesting presigned URLs. The `dub.medias` array in the project response lists each output file as a media object with an `_id` field. Pass that `_id` to this endpoint to get the download URL.
+
+## Endpoint
+
+```
+POST https://translate-api.speechlab.ai/v1/media/getMediaPresignedURL
+```
+
+## Request body
+
+<ParamField body="mediaId" type="string" required>
+  The `_id` of the media record from `dub.medias[]`. Each dub typically has one video media record and one audio media record — call this endpoint once per file you want to download.
+</ParamField>
+
+## Response fields
+
+<ResponseField name="url" type="string">
+  A presigned HTTPS URL pointing directly to the output file in S3. Valid for one hour. GET this URL with any HTTP client to download the file — no `Authorization` header is needed.
+</ResponseField>
+
+## Full download flow
+
+<Steps>
+  <Step title="Fetch the project and locate the completed dub">
+    Call `GET /projects/{projectId}` and check `translations[0].dubs[0].status`. When the value is `"COMPLETE"`, the `medias` array is populated.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl https://translate-api.speechlab.ai/v1/projects/63a8e1f2b4c7d300128abcde \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+
+    </CodeGroup>
+
+    Locate the `medias` array inside the dub object:
+
+    ```json
+    {
+      "translations": [
+        {
+          "dubs": [
+            {
+              "status": "COMPLETE",
+              "medias": [
+                {
+                  "_id": "64b3c9f0a4e2b300124fghij",
+                  "category": "video",
+                  "format": "mp4",
+                  "uri": "s3://speechlab-outputs/..."
+                },
+                {
+                  "_id": "64b3c9f0a4e2b300124fghik",
+                  "category": "audio",
+                  "format": "mp3",
+                  "uri": "s3://speechlab-outputs/..."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+    ```
+  </Step>
+
+  <Step title="Request a presigned URL for each media record">
+    Pass the `_id` of the media record you want to download.
+
+    <CodeGroup>
+
+    ```bash cURL — video file
+    curl -X POST https://translate-api.speechlab.ai/v1/media/getMediaPresignedURL \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "mediaId": "64b3c9f0a4e2b300124fghij"
+      }'
+    ```
+
+    </CodeGroup>
+
+    ```json
+    {
+      "url": "https://speechlab-outputs.s3.amazonaws.com/target.mp4?X-Amz-Algorithm=...&X-Amz-Expires=3600&..."
+    }
+    ```
+  </Step>
+
+  <Step title="Download the file">
+    GET the `url` using any HTTP client. No authentication header is required — the presigned URL encodes the credentials.
+
+    <CodeGroup>
+
+    ```bash cURL
+    curl -L "https://speechlab-outputs.s3.amazonaws.com/target.mp4?X-Amz-Algorithm=..." \
+      -o dubbed-video.mp4
+    ```
+
+    </CodeGroup>
+  </Step>
+</Steps>
+
+<Note>
+  Presigned URLs expire after **one hour**. If you need to serve the file to end users over a longer period, proxy the download through your own backend or request a fresh presigned URL on demand. Do not embed the URL directly in client-side code or store it long-term.
+</Note>

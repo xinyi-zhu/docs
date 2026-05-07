@@ -1,0 +1,113 @@
+---
+title: "GET /voices — list your voices and the TTS catalog"
+description: "Retrieve your custom cloned voices via GET /voices, or browse all stock TTS voices via GET /voice-library. Filter by language or search by name."
+---
+
+SpeechLab exposes two separate voice endpoints depending on what you are looking for. `GET /voices` returns the cloned voices you have created under your account — these are private to you. `GET /voice-library` returns the full catalog of stock text-to-speech voices available to all users, which you can filter by language or search by name. When configuring per-speaker voice assignments in `customizedVoiceMatchingSpeakers`, the `voiceId` you provide must come from one of these two sources.
+
+## GET /voices — your custom voices
+
+```
+GET https://translate-api.speechlab.ai/v1/voices
+```
+
+Returns all cloned voices associated with your account. Each object includes the `voiceId` you pass when assigning a voice to a speaker.
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/voices \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+```json
+[
+  {
+    "_id": "65a1d3c4b2e7f400138bcdef",
+    "name": "Alice clone",
+    "voiceId": "speechlab-clone-alice-001",
+    "language": "en",
+    "createdAt": "2024-01-12T10:00:00.000Z"
+  }
+]
+```
+
+## GET /voice-library — full TTS catalog
+
+```
+GET https://translate-api.speechlab.ai/v1/voice-library
+```
+
+Returns all stock TTS voices available on the platform. This catalog includes voices from multiple providers. Use the `voiceId` from any entry to assign a stock voice to a speaker.
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/voice-library \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+```json
+[
+  {
+    "voiceId": "elevenlabs-rachel",
+    "name": "Rachel",
+    "language": "en",
+    "gender": "female",
+    "provider": "elevenlabs"
+  },
+  {
+    "voiceId": "elevenlabs-adam",
+    "name": "Adam",
+    "language": "en",
+    "gender": "male",
+    "provider": "elevenlabs"
+  }
+]
+```
+
+## Searching the catalog
+
+```
+GET https://translate-api.speechlab.ai/v1/voice-library/search
+```
+
+Pass a query string to find voices by name across the full catalog.
+
+<CodeGroup>
+
+```bash cURL
+curl "https://translate-api.speechlab.ai/v1/voice-library/search?q=rachel" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+## Filtering by language
+
+```
+GET https://translate-api.speechlab.ai/v1/voice-library/languages
+```
+
+Returns the list of language codes that have at least one available stock voice. Use these codes to filter your catalog queries.
+
+<CodeGroup>
+
+```bash cURL
+curl https://translate-api.speechlab.ai/v1/voice-library/languages \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+</CodeGroup>
+
+```json
+["en", "es", "es-mx", "fr", "de", "pt-br", "zh", "zh-tw", "ja", "ko"]
+```
+
+<Note>
+  The difference at a glance: `GET /voices` returns only the cloned voices you have created; `GET /voice-library` returns the shared catalog of all available stock TTS voices. To assign a stock voice to a speaker, find it in `/voice-library` and copy its `voiceId`. To assign a cloned voice you own, find it in `/voices` and copy its `voiceId`.
+</Note>
